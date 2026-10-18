@@ -121,6 +121,23 @@ class ADBConnection:
 
         return value[:200] or "Unknown"
 
+    def is_rooted(self, serial):
+        """Check whether su can run id as root on the device."""
+
+        if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", serial):
+            raise ADBConnectionError("Invalid device serial number.")
+
+        output = self._run_adb([
+            "-s", serial,
+            "shell",
+            "su -c id; echo __AURIX_SU_EXIT_CODE:$?"
+        ])
+
+        if "__AURIX_SU_EXIT_CODE:" not in output:
+            raise ADBConnectionError("Unable to determine device root status.")
+
+        return bool(re.search(r"(?:^|\s)uid=0(?:\(|\s|$)", output))
+
     def get_device_info(self, serial):
         """Retrieve basic information about an Android device."""
 

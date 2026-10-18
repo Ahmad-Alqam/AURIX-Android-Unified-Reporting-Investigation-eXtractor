@@ -76,12 +76,14 @@ def main():
         print("[+] Retrieving device information...")
 
         device_info = adb.get_device_info(serial)
+        rooted = adb.is_rooted(serial)
 
         print("\n========= DEVICE INFORMATION =========")
         print(f"Manufacturer    : {device_info['manufacturer']}")
         print(f"Model           : {device_info['model']}")
         print(f"Android Version : {device_info['android_version']}")
         print(f"SDK Version     : {device_info['sdk_version']}")
+        print(f"Rooted          : {'Yes' if rooted else 'No'}")
         print("======================================")
 
         print("\n[+] ADB connection successful!")
