@@ -1,10 +1,13 @@
 
 import argparse
+from pathlib import Path
 
 from .adb_connection import ADBConnection, ADBConnectionError
 
 
 def main():
+    bundled_adb = Path(__file__).resolve().parent / "ADBTOOL" / "adb.exe"
+    default_adb_path = str(bundled_adb) if bundled_adb.is_file() else "adb"
 
     parser = argparse.ArgumentParser(
         description="AURIX - Android ADB Connection Test"
@@ -14,7 +17,7 @@ def main():
     parser.add_argument("--serial", default=None)
 
     # Optional custom path to the ADB executable.
-    parser.add_argument("--adb-path", default="adb")
+    parser.add_argument("--adb-path", default=default_adb_path)
 
     args = parser.parse_args()
 
