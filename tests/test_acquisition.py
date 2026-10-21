@@ -7,10 +7,14 @@ import tempfile
 import unittest
 
 from pathlib import Path
+from unittest.mock import patch
 
 from acquisition.artifact_discovery import classify
 from acquisition.dataset_importer import import_dataset
-from acquisition.phone_collector import allowed_phone_path
+from acquisition.phone_collector import (
+    PhoneCollector,
+    allowed_phone_path
+)
 
 from integrity.integrity_verification import (
     IntegrityError,
@@ -104,6 +108,53 @@ class AcquisitionTests(unittest.TestCase):
             )
         )
 
+        self.assertTrue(
+            allowed_phone_path(
+                "/sdcard/Pictures/100PINT/Pins/sample.jpg"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/sdcard/Android/media/com.whatsapp/"
+                "WhatsApp/Media/WhatsApp Images/sample.jpg"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/data/user/0/com.samsung.android.providers.contacts/"
+                "databases/contacts2.db"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/data/user_de/0/com.android.chrome/"
+                "app_chrome/Default/History-wal"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/data/misc/wifi_share_profile/"
+                "WifiConfigStore.xml"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/data/user/0/com.samsung.android.providers.contacts/"
+                "databases/calllog.db"
+            )
+        )
+
+        self.assertTrue(
+            allowed_phone_path(
+                "/data/system/usagestats/0/usage-2026-10-21"
+            )
+        )
+
         self.assertFalse(
             allowed_phone_path(
                 "/sdcard/DCIM/Camera/../../data/private.db"
@@ -118,8 +169,43 @@ class AcquisitionTests(unittest.TestCase):
 
         self.assertFalse(
             allowed_phone_path(
+                "/data/user/0/com.example.app/databases/private.db"
+            )
+        )
+
+        self.assertFalse(
+            allowed_phone_path(
                 "/sdcard/DCIM/Camera/$(id).jpg"
             )
+        )
+
+    def test_phone_discovery_uses_found_paths_only(self):
+        """Use discovered artifact locations, not missing guesses."""
+
+        collector = object.__new__(PhoneCollector)
+        actual = (
+            "/data/user/0/"
+            "com.samsung.android.providers.contacts/"
+            "databases/contacts2.db"
+        )
+
+        def fake_text(script, timeout=20):
+            if script.startswith("find /data/user/0 "):
+                return actual
+            return ""
+
+        with patch.object(
+            collector,
+            "_text",
+            side_effect=fake_text
+        ):
+            paths, _ = collector.discover()
+
+        self.assertIn(actual, paths)
+        self.assertNotIn(
+            "/data/user/0/com.android.providers.contacts/"
+            "databases/contacts2.db",
+            paths
         )
 
     def test_sqlite_sidecar_classification(self):
