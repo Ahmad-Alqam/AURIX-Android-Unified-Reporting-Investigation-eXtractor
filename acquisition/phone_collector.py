@@ -32,43 +32,43 @@ from .artifact_discovery import (
 )
 
 
-# Initial candidate paths.
-# These must be verified for the actual Android version.
-KNOWN_FILES = (
+# Files with stable system locations.
+FIXED_FILES = (
     "/system/build.prop",
     "/data/system/packages.xml",
-
-    "/data/user/0/com.android.providers.contacts/"
-    "databases/contacts2.db",
-
-    "/data/user/0/com.android.providers.telephony/"
-    "databases/mmssms.db",
-
-    "/data/user/0/com.google.android.apps.messaging/"
-    "databases/bugle_db",
-
-    "/data/user/0/com.android.chrome/"
-    "app_chrome/Default/History",
-
-    "/data/misc/apexdata/com.android.wifi/"
-    "WifiConfigStore.xml",
-
-    "/data/misc/wifi/WifiConfigStore.xml",
-
-    "/data/user/0/com.whatsapp/databases/msgstore.db",
-
-    "/data/user/0/org.telegram.messenger/"
-    "files/cache4.db",
-
-    "/data/user/0/com.facebook.orca/"
-    "databases/threads_db2",
 )
 
 
-# Only these shared-storage locations are searched for images.
+# Shared-storage roots searched for supported image files.
 MEDIA_DIRS = (
-    "/sdcard/DCIM/Camera",
-    "/sdcard/Pictures/Screenshots"
+    "/sdcard/DCIM",
+    "/sdcard/Pictures",
+    "/sdcard/Android/media",
+    "/sdcard/Download",
+    "/sdcard/Documents",
+)
+
+DISCOVERY_ROOTS = (
+    "/data/user/0",
+    "/data/user_de/0",
+    "/data/misc",
+    "/data/system",
+    "/data/property",
+)
+
+DISCOVERABLE_FILES = (
+    "persistent_properties",
+    "contacts2.db",
+    "calllog.db",
+    "mmssms.db",
+    "bugle_db",
+    "History",
+    "places.sqlite",
+    "WifiConfigStore.xml",
+    "wpa_supplicant.conf",
+    "msgstore.db",
+    "cache4.db",
+    "threads_db2",
 )
 
 SIDECARS = ("-wal", "-shm", "-journal")
@@ -95,17 +95,33 @@ def allowed_phone_path(path: str) -> bool:
         return False
 
     # Approved known artifact files and SQLite sidecars.
-    if path in KNOWN_FILES or any(
+    if path in FIXED_FILES or any(
         path == p + suffix
-        for p in KNOWN_FILES
+        for p in FIXED_FILES
         for suffix in SIDECARS
+    ):
+        return True
+
+    dynamic_names = {
+        name + suffix
+        for name in DISCOVERABLE_FILES
+        for suffix in ("", *SIDECARS)
+    }
+
+    if (
+        any(path.startswith(root + "/") for root in DISCOVERY_ROOTS)
+        and (
+            posixpath.basename(path) in dynamic_names
+            or "/usagestats/" in path
+        )
+        and classify(path)
     ):
         return True
 
     # Media files are allowed only inside approved directories.
     return any(
         path.startswith(base + "/")
-        and len(path[len(base) + 1:].split("/")) <= 2
+        and len(path[len(base) + 1:].split("/")) <= 5
         and Path(path).suffix.lower() in IMAGES
         for base in MEDIA_DIRS
     )
@@ -226,37 +242,98 @@ class PhoneCollector:
             timeout
         ).decode("utf-8", "replace")
 
+    def _is_regular_file(self, path: str) -> bool:
+        """Check a remote path without relying on ADB exit status."""
+
+        quoted = shlex.quote(path)
+        marker = "__AURIX_REGULAR_FILE__"
+        result = self._text(
+            f"if test -f {quoted} && test ! -L {quoted}; "
+            f"then printf '%s' {shlex.quote(marker)}; fi"
+        )
+        return result.strip() == marker
+
     def discover(self) -> tuple[list[str], list[str]]:
         """
         Locate supported candidate files on the phone.
 
-        Discovery is restricted to known files and image folders.
+        Search narrowly for supported artifact filenames, plus images
+        in approved shared-storage folders.
         """
 
         found = []
         warnings = []
 
-        # Check known databases and related files.
-        for base in KNOWN_FILES:
+        # Check files whose locations are stable across Android versions.
+        for base in FIXED_FILES:
 
             for path in (
                 base,
                 *(base + suffix for suffix in SIDECARS)
             ):
 
-                quoted = shlex.quote(path)
-
                 try:
-                    # Do not collect final-component symbolic links.
-                    self._text(
-                        f"test -f {quoted} && test ! -L {quoted}"
-                    )
-
-                    found.append(path)
+                    if self._is_regular_file(path):
+                        found.append(path)
 
                 except PhoneError:
                     # The candidate may be absent or inaccessible.
                     pass
+
+        # App package names and internal layouts vary between Android
+        # versions. Search only for supported filenames in data roots.
+        search_names = tuple(
+            name + suffix
+            for name in DISCOVERABLE_FILES
+            for suffix in ("", *SIDECARS)
+        )
+        name_expression = " -o ".join(
+            f"-name {shlex.quote(name)}"
+            for name in search_names
+        )
+
+        for root in DISCOVERY_ROOTS:
+            usage_expression = (
+                " -o -path '*/usagestats/*'"
+                if root == "/data/system"
+                else ""
+            )
+            script = (
+                f"find {shlex.quote(root)} -maxdepth 12 "
+                f"-type f \\( {name_expression}"
+                f"{usage_expression} \\) "
+                " -print 2>&1 | head -n 501"
+            )
+
+            try:
+                listing = self._text(
+                    script,
+                    timeout=60
+                ).splitlines()
+
+                if len(listing) > 500:
+                    warnings.append(
+                        f"Artifact listing truncated: {root}"
+                    )
+
+                if any(
+                    line.startswith("find:")
+                    or "Permission denied" in line
+                    for line in listing
+                ):
+                    warnings.append(
+                        f"Artifact directory scan incomplete: {root}"
+                    )
+
+                found.extend(
+                    path for path in listing
+                    if allowed_phone_path(path)
+                )
+
+            except PhoneError:
+                warnings.append(
+                    f"Artifact directory not accessible: {root}"
+                )
 
         # Search selected media directories, not the entire phone.
         for base in MEDIA_DIRS:
@@ -264,17 +341,17 @@ class PhoneCollector:
             try:
                 listing = self._text(
                     f"find {shlex.quote(base)} "
-                    "-maxdepth 2 -type f | head -n 201",
+                    "-maxdepth 5 -type f | head -n 1001",
                     timeout=45
                 ).splitlines()
 
-                if len(listing) > 200:
+                if len(listing) > 1000:
                     warnings.append(
                         f"Media listing truncated: {base}"
                     )
 
                 found.extend(
-                    p for p in listing[:200]
+                    p for p in listing[:1000]
                     if allowed_phone_path(p)
                 )
 
@@ -396,13 +473,13 @@ class PhoneCollector:
             )
 
             try:
-                quoted = shlex.quote(remote)
-
                 # Check existence and final-component symlink status.
-                self._text(
-                    f"test -f {quoted} && test ! -L {quoted}"
-                )
+                if not self._is_regular_file(remote):
+                    raise PhoneError(
+                        "Selected source file is missing or not a regular file"
+                    )
 
+                quoted = shlex.quote(remote)
                 # Check source size before transfer.
                 size_text = self._text(
                     f"stat -c %s {quoted}"
