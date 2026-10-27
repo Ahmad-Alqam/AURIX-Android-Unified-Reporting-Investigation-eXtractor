@@ -52,6 +52,12 @@ python -m acquisition import `
   --with-aleapp
 ```
 
+With ALEAPP enabled, AURIX passes the existing extraction directly to
+ALEAPP and skips its own artifact discovery and file hashing. The AURIX
+manifest marks inventory and hashing as not performed; ALEAPP's report is
+the artifact analysis. To use AURIX's limited candidate inventory and
+baseline hashing instead, omit `--with-aleapp` (or `--aleapp-path`).
+
 Use `--aleapp-path C:\path\to\aleapp.exe` instead of `--with-aleapp` to run
 an existing ALEAPP installation. Managed releases are currently provided
 for Windows x64 and ARM64. The managed release version and archive SHA-256

@@ -155,6 +155,27 @@ def _is_link_or_reparse(path: Path) -> bool:
     )
 
 
+def validate_directory(root: Path) -> None:
+    """Require an existing, non-linked directory as evidence input."""
+
+    root = Path(root)
+
+    try:
+        root_metadata = root.lstat()
+    except OSError:
+        raise IntegrityError(
+            "Unable to inspect dataset directory"
+        ) from None
+
+    if (
+        _is_link_or_reparse(root)
+        or not stat.S_ISDIR(root_metadata.st_mode)
+    ):
+        raise IntegrityError(
+            "Source must be a non-linked directory"
+        )
+
+
 def discover_directory(
     root: Path,
     max_entries: int = 500_000,
@@ -181,20 +202,7 @@ def discover_directory(
     if report is None:
         report = ScanReport()
 
-    try:
-        root_metadata = root.lstat()
-    except OSError:
-        raise IntegrityError(
-            "Unable to inspect dataset directory"
-        ) from None
-
-    if (
-        _is_link_or_reparse(root)
-        or not stat.S_ISDIR(root_metadata.st_mode)
-    ):
-        raise IntegrityError(
-            "Source must be a non-linked directory"
-        )
+    validate_directory(root)
 
     def relative_location(location: str | None) -> str:
         """Avoid recording absolute host paths in scan errors."""

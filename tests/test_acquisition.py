@@ -387,6 +387,83 @@ class AcquisitionTests(unittest.TestCase):
                 (result.parent / "collected").exists()
             )
 
+    def test_import_delegates_inventory_to_aleapp_when_requested(self):
+        """Skip AURIX discovery and hashing for ALEAPP-first imports."""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "dataset"
+            source.mkdir()
+            (source / "contacts2.db").write_bytes(b"database")
+
+            result = import_dataset(
+                source,
+                root / "workspace",
+                "CASE-ALEAPP",
+                run_inventory=False
+            )
+
+            data = json.loads(result.read_text(encoding="utf-8"))
+            self.assertEqual(data["records"], [])
+            self.assertEqual(data["scan_status"], "not_performed")
+            self.assertEqual(
+                data["integrity_scope"],
+                "not_computed_by_aurix"
+            )
+            self.assertEqual(
+                data["scan_details"]["artifact_inventory"],
+                "delegated_to_aleapp"
+            )
+            self.assertIn("ALEAPP", data["scope_note"])
+
+    def test_cli_aleapp_import_skips_aurix_inventory(self):
+        """Wire ALEAPP-first behavior through the import command."""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "dataset"
+            source.mkdir()
+            (source / "contacts2.db").write_bytes(b"database")
+
+            fake_aleapp = root / "aleapp.py"
+            fake_aleapp.write_text(
+                "import argparse\n"
+                "from pathlib import Path\n"
+                "parser = argparse.ArgumentParser()\n"
+                "parser.add_argument('-t')\n"
+                "parser.add_argument('-i', type=Path)\n"
+                "parser.add_argument('-o', type=Path)\n"
+                "args = parser.parse_args()\n"
+                "assert args.t == 'fs'\n"
+                "assert args.i.is_dir()\n"
+                "(args.o / 'report.html').write_text('ok')\n",
+                encoding="utf-8"
+            )
+
+            aurix_main.cli.main([
+                "import",
+                "--source", str(source),
+                "--workspace", str(root / "workspace"),
+                "--case-id", "CASE-ALEAPP-CLI",
+                "--aleapp-path", str(fake_aleapp)
+            ])
+
+            [run_directory] = list(
+                (root / "workspace" / "CASE-ALEAPP-CLI").iterdir()
+            )
+            data = json.loads(
+                (run_directory / "manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+            self.assertEqual(data["records"], [])
+            self.assertEqual(data["scan_status"], "not_performed")
+            self.assertEqual(data["analysis"]["status"], "completed")
+            self.assertTrue(
+                (run_directory / "aleapp-report" / "report.html").is_file()
+            )
+
     def test_source_workspace_overlap_rejected(self):
         """Prevent outputs being stored inside original evidence."""
 

@@ -171,7 +171,8 @@ def main(argv=None):
                 args.case_id,
                 args.max_file_mb,
                 args.max_total_mb,
-                acquisition_scope=args.scope
+                acquisition_scope=args.scope,
+                run_inventory=aleapp is None
             )
 
         else:
@@ -215,8 +216,13 @@ def main(argv=None):
             statuses[status] = statuses.get(status, 0) + 1
 
         print("Manifest:", manifest)
-        print("Selected files:", len(data["records"]))
-        print("Statuses:", statuses)
+
+        if data["scan_status"] == "not_performed":
+            print("AURIX artifact inventory: not performed (ALEAPP mode)")
+        else:
+            print("Selected files:", len(data["records"]))
+            print("Statuses:", statuses)
+
         print("Warnings:", len(data["warnings"]))
 
         print(
