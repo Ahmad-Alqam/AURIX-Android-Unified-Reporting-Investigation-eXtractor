@@ -11,7 +11,8 @@ from integrity.integrity_verification import (
 from .artifact_discovery import (
     CATEGORIES,
     ScanReport,
-    discover_directory
+    discover_directory,
+    validate_directory
 )
 
 from .acquisition_manifest import (
@@ -34,10 +35,12 @@ def import_dataset(
     case_id: str,
     max_file_mb: int = 256,
     max_total_mb: int = 2048,
-    acquisition_scope: str = "unknown_directory"
+    acquisition_scope: str = "unknown_directory",
+    *,
+    run_inventory: bool = True
 ) -> Path:
     """
-    Discover and hash selected files in an imported dataset.
+    Record an imported dataset, optionally discovering and hashing files.
 
     The original dataset is not modified or duplicated.
     Scan failures are retained in the acquisition manifest.
@@ -51,8 +54,7 @@ def import_dataset(
 
     source = Path(source)
 
-    if not source.exists():
-        raise IntegrityError("Import directory not found")
+    validate_directory(source)
 
     # Create a separate processing workspace.
     run = new_run(
@@ -60,6 +62,28 @@ def import_dataset(
         case_id,
         source=source
     )
+
+    if not run_inventory:
+        return write_manifest(
+            run,
+            "imported_directory",
+            [],
+            [
+                "AURIX artifact discovery and hashing were skipped; "
+                "see the ALEAPP report for parsed artifacts."
+            ],
+            acquisition_scope=acquisition_scope,
+            scan_status="not_performed",
+            integrity_scope="not_computed_by_aurix",
+            device_info_status="not_assessed",
+            scan_details={
+                "artifact_inventory": "delegated_to_aleapp"
+            },
+            scope_note=(
+                "AURIX did not inventory or hash source files. "
+                "ALEAPP analyzed the supplied extraction."
+            )
+        )
 
     records = []
     warnings = []

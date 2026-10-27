@@ -61,7 +61,8 @@ def write_manifest(
     scan_status: str = "not_recorded",
     integrity_scope: str = "selected_candidate_files_only",
     device_info_status: str = "not_assessed",
-    scan_details: dict | None = None
+    scan_details: dict | None = None,
+    scope_note: str | None = None
 ) -> Path:
     """
     Save acquisition results with explicit scope information.
@@ -103,7 +104,7 @@ def write_manifest(
         "records": records,
         "warnings": warnings,
 
-        "scope_note": (
+        "scope_note": scope_note or (
             "Only discovered, selected candidate files have been "
             "hashed. A baseline hash does not independently "
             "authenticate the dataset."
