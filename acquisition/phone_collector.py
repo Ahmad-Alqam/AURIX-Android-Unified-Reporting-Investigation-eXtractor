@@ -153,28 +153,46 @@ class PhoneCollector:
         timeout: int = 20
     ) -> bytes:
         """
-        Execute ADB through subprocess.
+        Run a command against a physically connected USB Android device.
 
-        Security:
-        - USB-only selection using -d.
-        - No local shell.
-        - Command timeout.
-        - Limit textual output size.
+        ADB -d intentionally excludes emulators. Do not replace it with -e,
+        -s emulator-..., or an unqualified adb invocation: the latter could
+        select an unintended device when more than one is connected.
         """
 
         try:
             result = subprocess.run(
                 [self.adb_path, "-d", *args],
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
                 check=True,
                 timeout=timeout
             )
-
-        except (OSError, subprocess.SubprocessError):
+        except subprocess.TimeoutExpired:
             raise PhoneError(
-                "ADB operation failed or timed out"
+                "USB ADB command timed out. Check the cable, USB debugging "
+                "authorization, and whether the phone is responding."
+            ) from None
+        except subprocess.CalledProcessError as exc:
+            # ADB's diagnostic is necessary to distinguish an absent phone,
+            # an unauthorized phone, and a command rejected by Android.
+            # Bound and sanitize it; do not echo remote file contents.
+            stderr = exc.stderr or b""
+            detail = (
+                stderr.decode("utf-8", "replace")
+                if isinstance(stderr, bytes) else str(stderr)
+            )
+            detail = " ".join(detail.split())[:400]
+            raise PhoneError(
+                "USB ADB command failed"
+                + (": " + detail if detail else
+                   " (no diagnostic from adb; check USB debugging/authorization)")
+            ) from None
+        except OSError as exc:
+            raise PhoneError(
+                "Unable to launch the configured ADB executable "
+                f"({type(exc).__name__})."
             ) from None
 
         if len(result.stdout) > 128_000:
@@ -191,9 +209,22 @@ class PhoneCollector:
         Check existing root access without attempting rooting.
         """
 
-        if self._adb(["get-state"]) != b"device":
+        try:
+            state = self._adb(["get-state"])
+        except PhoneError as exc:
             raise PhoneError(
-                "No authorized USB device"
+                "No usable authorized physical USB phone. "
+                "AURIX intentionally ignores Android emulators. "
+                "Check the USB cable, USB debugging approval, and run "
+                "'adb -d get-state' with the same ADB executable. "
+                f"Details: {exc}"
+            ) from exc
+
+        if state != b"device":
+            raise PhoneError(
+                "The physical USB phone is not in 'device' state "
+                f"(reported: {state.decode('utf-8', 'replace')[:80]!r}). "
+                "Approve USB debugging on the phone."
             )
 
         # Some test devices already run adbd with root privileges.
@@ -207,12 +238,21 @@ class PhoneCollector:
             pass
 
         # Otherwise ask the existing root manager for permission.
-        if self._adb(
-            ["exec-out", "su", "-c", "id -u"],
-            timeout=35
-        ) != b"0":
+        try:
+            root_uid = self._adb(
+                ["exec-out", "su", "-c", "id -u"],
+                timeout=35
+            )
+        except PhoneError as exc:
             raise PhoneError(
-                "Root permission unavailable or denied"
+                "The USB phone is connected, but root access via 'su' "
+                f"failed or was denied. Details: {exc}"
+            ) from exc
+
+        if root_uid != b"0":
+            raise PhoneError(
+                "The USB phone is connected, but 'su' did not return "
+                "root UID 0. Grant AURIX's ADB shell root permission."
             )
 
         self.using_su = True
@@ -399,14 +439,30 @@ class PhoneCollector:
                     ],
                     stdin=subprocess.DEVNULL,
                     stdout=output,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     timeout=120,
                     check=True
                 )
 
-            except (OSError, subprocess.SubprocessError):
+            except subprocess.TimeoutExpired:
                 raise PhoneError(
-                    "Selected file transfer failed"
+                    "Selected USB file transfer timed out"
+                ) from None
+            except subprocess.CalledProcessError as exc:
+                stderr = exc.stderr or b""
+                detail = (
+                    stderr.decode("utf-8", "replace")
+                    if isinstance(stderr, bytes) else str(stderr)
+                )
+                detail = " ".join(detail.split())[:400]
+                raise PhoneError(
+                    "Selected USB file transfer failed"
+                    + (": " + detail if detail else " (adb returned an error)")
+                ) from None
+            except OSError as exc:
+                raise PhoneError(
+                    "Selected USB file transfer failed "
+                    f"({type(exc).__name__})"
                 ) from None
 
     def collect(

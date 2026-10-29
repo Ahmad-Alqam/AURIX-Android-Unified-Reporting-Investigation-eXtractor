@@ -1,7 +1,55 @@
+# ========================================
+# Python cache and virtual environments
+# ========================================
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
+
+# ========================================
+# Local configuration and secrets
+# ========================================
+.env
+.env.*
+!.env.example
+
+# ========================================
+# Generated forensic case data
+# ========================================
 cases/
 reports/
+AURIX_Workspace/
+AURIX-Cases/
+
+# ALEAPP generated reports
+aleapp-report/
+ALEAPP_Output_*/
+
+# Normalization generated outputs
+normalized/
+normalized-reprocess-*/
+
+# Timeline generated outputs
+timeline-reprocess-*/
+
+# Generated forensic databases and records
+forensic_records.jsonl
+forensic_records.db
+timeline_events.jsonl
+timeline.db
+
+# ========================================
+# Temporary files and backups
+# ========================================
 *.part
+*.backup
+*.alprofile.bak
+*.log
+
+# ========================================
+# Operating system files
+# ========================================
+desktop.ini
+Thumbs.db
+.DS_Store

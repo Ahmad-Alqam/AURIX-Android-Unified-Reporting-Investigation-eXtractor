@@ -40,13 +40,19 @@ from integrity.integrity_verification import (
 class AcquisitionTests(unittest.TestCase):
 
     def test_main_launcher_starts_authorized_usb_workflow(self):
-        with (
-            patch("builtins.input", side_effect=["1", "yes"]),
-            patch.object(aurix_main.cli, "main") as cli_main
-        ):
-            aurix_main.main()
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = Path(temp) / "workspace"
+            with (
+                patch("builtins.input", side_effect=["1", "yes", str(workspace)]),
+                patch.object(aurix_main.cli, "main") as cli_main
+            ):
+                aurix_main.main()
 
-        arguments = cli_main.call_args.args[0]
+            arguments = cli_main.call_args.args[0]
+            self.assertEqual(
+                Path(arguments[arguments.index("--workspace") + 1]),
+                workspace
+            )
         self.assertEqual(arguments[0], "usb")
         self.assertEqual(arguments[1], "--adb-path")
         self.assertEqual(Path(arguments[2]), aurix_main.ADB_PATH)
@@ -387,43 +393,32 @@ class AcquisitionTests(unittest.TestCase):
                 (result.parent / "collected").exists()
             )
 
-    def test_import_delegates_inventory_to_aleapp_when_requested(self):
-        """Skip AURIX discovery and hashing for ALEAPP-first imports."""
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+    def test_import_hashes_inventory_for_aleapp_analysis(self):
+        """Full ALEAPP input still requires an AURIX candidate SHA-256 baseline."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
             source = root / "dataset"
             source.mkdir()
-            (source / "contacts2.db").write_bytes(b"database")
+            content = b"database"
+            (source / "contacts2.db").write_bytes(content)
 
-            result = import_dataset(
-                source,
-                root / "workspace",
-                "CASE-ALEAPP",
-                run_inventory=False
-            )
+            manifest = import_dataset(source, root / "workspace", "CASE-ALEAPP")
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(data["scan_status"], "completed")
+            self.assertEqual(data["integrity_scope"], "discovered_candidate_files_only")
+            self.assertEqual(len(data["records"]), 1)
+            self.assertEqual(data["records"][0]["status"], "hashed_baseline")
+            self.assertEqual(data["records"][0]["sha256"], hashlib.sha256(content).hexdigest())
+            self.assertFalse((manifest.parent / "collected").exists())
 
-            data = json.loads(result.read_text(encoding="utf-8"))
-            self.assertEqual(data["records"], [])
-            self.assertEqual(data["scan_status"], "not_performed")
-            self.assertEqual(
-                data["integrity_scope"],
-                "not_computed_by_aurix"
-            )
-            self.assertEqual(
-                data["scan_details"]["artifact_inventory"],
-                "delegated_to_aleapp"
-            )
-            self.assertIn("ALEAPP", data["scope_note"])
-
-    def test_cli_aleapp_import_skips_aurix_inventory(self):
-        """Wire ALEAPP-first behavior through the import command."""
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+    def test_cli_aleapp_import_keeps_inventory_and_runs_postprocessing(self):
+        """Isolate CLI wiring; downstream normalization has separate tests."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
             source = root / "dataset"
             source.mkdir()
-            (source / "contacts2.db").write_bytes(b"database")
+            content = b"database"
+            (source / "contacts2.db").write_bytes(content)
 
             fake_aleapp = root / "aleapp.py"
             fake_aleapp.write_text(
@@ -440,29 +435,28 @@ class AcquisitionTests(unittest.TestCase):
                 encoding="utf-8"
             )
 
-            aurix_main.cli.main([
-                "import",
-                "--source", str(source),
-                "--workspace", str(root / "workspace"),
-                "--case-id", "CASE-ALEAPP-CLI",
-                "--aleapp-path", str(fake_aleapp)
-            ])
+            # The fake ALEAPP only exercises the CLI contract. It does not
+            # produce _TSV Exports, so test normalization separately.
+            with patch.object(aurix_main.cli, "_run_postprocessing") as postprocess:
+                aurix_main.cli.main([
+                    "import",
+                    "--source", str(source),
+                    "--workspace", str(root / "workspace"),
+                    "--case-id", "CASE-ALEAPP-CLI",
+                    "--aleapp-path", str(fake_aleapp)
+                ])
+            postprocess.assert_called_once()
 
             [run_directory] = list(
                 (root / "workspace" / "CASE-ALEAPP-CLI").iterdir()
             )
-            data = json.loads(
-                (run_directory / "manifest.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-
-            self.assertEqual(data["records"], [])
-            self.assertEqual(data["scan_status"], "not_performed")
+            data = json.loads((run_directory / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["scan_status"], "completed")
+            self.assertEqual(data["integrity_scope"], "discovered_candidate_files_only")
+            self.assertEqual(len(data["records"]), 1)
+            self.assertEqual(data["records"][0]["status"], "hashed_baseline")
             self.assertEqual(data["analysis"]["status"], "completed")
-            self.assertTrue(
-                (run_directory / "aleapp-report" / "report.html").is_file()
-            )
+            self.assertTrue((run_directory / "aleapp-report" / "report.html").is_file())
 
     def test_source_workspace_overlap_rejected(self):
         """Prevent outputs being stored inside original evidence."""
