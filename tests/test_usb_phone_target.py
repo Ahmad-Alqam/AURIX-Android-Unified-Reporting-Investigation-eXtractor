@@ -1,7 +1,9 @@
 """Regression tests: USB phone targeting, diagnostics and no emulator fallback."""
+import io
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch, call
 
@@ -44,6 +46,47 @@ class TestUsbPhoneTarget(unittest.TestCase):
             self.collector.connect()
         self.assertTrue(self.collector.using_su)
         self.assertEqual(run.call_args.args[0], ["C:/trusted/adb.exe", "-d", "exec-out", "su", "-c", "id -u"])
+
+    def test_root_adbd_status_is_printed_after_successful_check(self):
+        output = io.StringIO()
+        with patch("acquisition.phone_collector.subprocess.run", side_effect=[
+            self.done(), self.done(b"0")
+        ]), redirect_stdout(output):
+            self.collector.connect()
+        self.assertIn("[ADB] USB device: CONNECTED AND AUTHORIZED", output.getvalue())
+        self.assertIn("[ROOT] Root access: CONFIRMED (UID 0)", output.getvalue())
+        self.assertIn("[ROOT] Access method: root adbd", output.getvalue())
+        self.assertNotIn("NOT AVAILABLE", output.getvalue())
+
+    def test_su_root_status_is_printed_after_successful_check(self):
+        output = io.StringIO()
+        with patch("acquisition.phone_collector.subprocess.run", side_effect=[
+            self.done(), self.done(b"2000"), self.done(b"0")
+        ]), redirect_stdout(output):
+            self.collector.connect()
+        self.assertIn("[ROOT] Root access: CONFIRMED (UID 0)", output.getvalue())
+        self.assertIn("[ROOT] Access method: su", output.getvalue())
+        self.assertTrue(self.collector.using_su)
+
+    def test_root_denied_never_prints_confirmed(self):
+        error = subprocess.CalledProcessError(1, ["adb"], stderr=b"su: denied")
+        output = io.StringIO()
+        with patch("acquisition.phone_collector.subprocess.run", side_effect=[
+            self.done(), self.done(b"2000"), error
+        ]), redirect_stdout(output):
+            with self.assertRaises(PhoneError):
+                self.collector.connect()
+        self.assertIn("[ROOT] Root access: NOT AVAILABLE", output.getvalue())
+        self.assertNotIn("CONFIRMED", output.getvalue())
+
+    def test_no_device_never_prints_root_confirmed(self):
+        error = subprocess.CalledProcessError(1, ["adb"], stderr=b"device not found")
+        output = io.StringIO()
+        with patch("acquisition.phone_collector.subprocess.run", side_effect=error), redirect_stdout(output):
+            with self.assertRaises(PhoneError):
+                self.collector.connect()
+        self.assertIn("[ADB] USB device: NOT READY", output.getvalue())
+        self.assertNotIn("[ROOT] Root access: CONFIRMED", output.getvalue())
 
     def test_emulator_only_fails_closed_with_usb_guidance(self):
         err = subprocess.CalledProcessError(1, ["adb"], stderr=b"error: no devices/emulators found")

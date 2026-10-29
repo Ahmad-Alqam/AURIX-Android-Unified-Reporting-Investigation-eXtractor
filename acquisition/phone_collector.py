@@ -209,9 +209,14 @@ class PhoneCollector:
         Check existing root access without attempting rooting.
         """
 
+        # Surface the same validation used for the acquisition security gate.
+        # This does not make a separate (possibly inconsistent) root check.
+        self.using_su = False
+        print("[ADB] Checking physical USB device...", flush=True)
         try:
             state = self._adb(["get-state"])
         except PhoneError as exc:
+            print("[ADB] USB device: NOT READY", flush=True)
             raise PhoneError(
                 "No usable authorized physical USB phone. "
                 "AURIX intentionally ignores Android emulators. "
@@ -221,17 +226,23 @@ class PhoneCollector:
             ) from exc
 
         if state != b"device":
+            print("[ADB] USB device: NOT READY", flush=True)
             raise PhoneError(
                 "The physical USB phone is not in 'device' state "
                 f"(reported: {state.decode('utf-8', 'replace')[:80]!r}). "
                 "Approve USB debugging on the phone."
             )
 
+        print("[ADB] USB device: CONNECTED AND AUTHORIZED", flush=True)
+        print("[ROOT] Checking root access...", flush=True)
+
         # Some test devices already run adbd with root privileges.
         try:
             if self._adb(
                 ["exec-out", "id", "-u"]
             ) == b"0":
+                print("[ROOT] Root access: CONFIRMED (UID 0)", flush=True)
+                print("[ROOT] Access method: root adbd", flush=True)
                 return
 
         except PhoneError:
@@ -244,18 +255,22 @@ class PhoneCollector:
                 timeout=35
             )
         except PhoneError as exc:
+            print("[ROOT] Root access: NOT AVAILABLE", flush=True)
             raise PhoneError(
                 "The USB phone is connected, but root access via 'su' "
                 f"failed or was denied. Details: {exc}"
             ) from exc
 
         if root_uid != b"0":
+            print("[ROOT] Root access: NOT AVAILABLE", flush=True)
             raise PhoneError(
                 "The USB phone is connected, but 'su' did not return "
                 "root UID 0. Grant AURIX's ADB shell root permission."
             )
 
         self.using_su = True
+        print("[ROOT] Root access: CONFIRMED (UID 0)", flush=True)
+        print("[ROOT] Access method: su", flush=True)
 
     def _shell_args(self, script: str) -> list[str]:
         """
