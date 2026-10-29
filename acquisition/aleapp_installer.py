@@ -1,6 +1,7 @@
 """Install a pinned official ALEAPP release into the user cache."""
 
 import hashlib
+import hmac
 import http.client
 import os
 import platform
@@ -193,19 +194,91 @@ class AleappInstaller:
 
         return executables[0]
 
+    def _verified_cached_executable(self, version_directory: Path) -> Path:
+        """Validate cached runtime against a pinned, retained release archive.
+
+        Earlier AURIX caches did not retain the distribution and cannot be
+        verified this way. Fail closed instead of trusting an executable that
+        merely exists at the expected path.
+        """
+        archive_path = version_directory / "_aurix_verified_release.zip"
+        if not archive_path.is_file() or archive_path.is_symlink():
+            raise AleappInstallError(
+                "ALEAPP cache is from an older unverified format. "
+                "Rename the cache version folder and reinstall: "
+                + str(version_directory)
+            )
+        digest = hashlib.sha256()
+        with archive_path.open("rb") as f:
+            for block in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(block)
+        if not hmac.compare_digest(digest.hexdigest(), self.distribution_sha256):
+            raise AleappInstallError("Cached ALEAPP distribution SHA-256 verification failed")
+        expected_files = {"_aurix_verified_release.zip"}
+        expected_dirs = set()
+        try:
+            with zipfile.ZipFile(archive_path) as archive:
+                for member in archive.infolist():
+                    relative = PurePosixPath(member.filename)
+                    if (relative.is_absolute() or not relative.parts
+                            or any(part in {"", ".", ".."} for part in relative.parts)
+                            or "\\" in member.filename or ":" in relative.parts[0]):
+                        raise AleappInstallError("Unsafe path in cached ALEAPP distribution")
+                    if stat.S_ISLNK(member.external_attr >> 16):
+                        raise AleappInstallError("Link in cached ALEAPP distribution")
+                    if member.is_dir():
+                        expected_dirs.add(relative.as_posix().rstrip("/"))
+                        continue
+                    for parent in relative.parents:
+                        if str(parent) != ".":
+                            expected_dirs.add(parent.as_posix())
+                    rel = relative.as_posix()
+                    expected_files.add(rel)
+                    file = version_directory.joinpath(*relative.parts)
+                    metadata = file.lstat()
+                    flags = getattr(metadata, "st_file_attributes", 0)
+                    if (not stat.S_ISREG(metadata.st_mode)
+                            or flags & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                        raise AleappInstallError("ALEAPP cached file is unsafe")
+                    with archive.open(member) as expected, file.open("rb") as current:
+                        while True:
+                            a = expected.read(1024 * 1024)
+                            b = current.read(1024 * 1024)
+                            if a != b:
+                                raise AleappInstallError("ALEAPP cached runtime differs from pinned release")
+                            if not a:
+                                break
+            # Disallow newly injected files that could be loaded as modules.
+            actual_files = set()
+            actual_dirs = set()
+            for item in version_directory.rglob("*"):
+                info = item.lstat()
+                flags = getattr(info, "st_file_attributes", 0)
+                if (stat.S_ISLNK(info.st_mode)
+                        or flags & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                    raise AleappInstallError("Unexpected link in cached ALEAPP runtime")
+                rel = item.relative_to(version_directory).as_posix()
+                if stat.S_ISREG(info.st_mode):
+                    actual_files.add(rel)
+                elif stat.S_ISDIR(info.st_mode):
+                    actual_dirs.add(rel)
+                else:
+                    raise AleappInstallError("Unexpected special file in ALEAPP cache")
+            if actual_files != expected_files or actual_dirs != expected_dirs:
+                raise AleappInstallError("Unexpected file(s) in cached ALEAPP runtime")
+        except (OSError, zipfile.BadZipFile) as error:
+            raise AleappInstallError("Could not verify cached ALEAPP runtime") from error
+        executables = list(version_directory.rglob("aleapp.exe"))
+        if len(executables) != 1:
+            raise AleappInstallError("Verified ALEAPP runtime has no unique executable")
+        return executables[0]
+
     def install(self) -> Path:
         """Return a cached ALEAPP executable, installing it if needed."""
 
         version_directory = self.cache_root / ("v" + ALEAPP_VERSION)
         if version_directory.exists():
-            executables = list(version_directory.rglob("aleapp.exe"))
-            if len(executables) == 1:
-                return executables[0]
-            raise AleappInstallError(
-                "ALEAPP cache directory exists but is incomplete: "
-                + str(version_directory)
-                + "; remove that version folder and retry"
-            )
+            return self._verified_cached_executable(version_directory)
 
         self.cache_root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(
@@ -231,25 +304,15 @@ class AleappInstaller:
                 archive_path,
                 runtime_directory
             )
+            # Retain the independently pinned archive to verify cached bytes
+            # on *every* subsequent run (never trust a mutable local hash file).
+            shutil.copyfile(archive_path, runtime_directory / "_aurix_verified_release.zip")
             os.replace(runtime_directory, version_directory)
 
         except FileExistsError:
-            executables = list(version_directory.rglob("aleapp.exe"))
-            if len(executables) == 1:
-                return executables[0]
-            raise AleappInstallError(
-                "A concurrent ALEAPP install left an invalid cache at: "
-                + str(version_directory)
-            ) from None
+            return self._verified_cached_executable(version_directory)
 
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-        executables = list(version_directory.rglob("aleapp.exe"))
-        if len(executables) != 1:
-            raise AleappInstallError(
-                "Installed ALEAPP executable was not found in: "
-                + str(version_directory)
-            )
-
-        return executables[0]
+        return self._verified_cached_executable(version_directory)

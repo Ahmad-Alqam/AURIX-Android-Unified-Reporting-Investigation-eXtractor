@@ -36,8 +36,8 @@ def sha256_file(path: Path, max_bytes: int) -> tuple[str, int]:
         (SHA-256 digest, number of bytes read)
     """
 
-    if max_bytes <= 0:
-        raise ValueError("max_bytes must be positive")
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
 
     path = Path(path)
 
