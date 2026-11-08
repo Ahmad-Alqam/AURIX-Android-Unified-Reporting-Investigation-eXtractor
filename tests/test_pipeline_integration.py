@@ -25,7 +25,7 @@ class TestIntegration(unittest.TestCase):
         self.manifest.write_text(json.dumps({
             'case_id': 'CASE-TEST', 'run_id': 'run-0001',
             'analysis': {'tool': 'ALEAPP', 'status': 'completed', 'tool_version': 'v2026.4.3'},
-            'records': [{'status': 'hashed_baseline'}], 'warnings': [], 'scan_status': 'completed'
+            'records': [{'status': 'hashed_baseline'}], 'source_type': 'imported_directory', 'warnings': [], 'scan_status': 'completed'
         }), encoding='utf-8')
         self.write_rows('Web Visits.tsv', ['Visit Timestamp', 'URL'],
                         [['2022-08-16 22:36:41.710000+00:00', 'https://example.org']])
@@ -48,16 +48,35 @@ class TestIntegration(unittest.TestCase):
         self.assertTrue((self.run / 'timeline' / 'timeline_events.jsonl').is_file())
         self.assertTrue((self.run / 'postprocessing_status.json').is_file())
 
-    def test_reprocess_preserves_existing_outputs(self):
+    def test_reprocess_updates_existing_directories_without_extra_folders(self):
         with redirect_stdout(StringIO()):
             original = cli._run_postprocessing(self.manifest)
             replay = cli._run_postprocessing(self.manifest, reprocess=True)
         self.assertEqual(replay['status'], 'completed')
         self.assertEqual(replay['timeline_events'], original['timeline_events'])
-        self.assertTrue((self.run / 'normalized' / 'forensic_records.jsonl').is_file())
-        self.assertNotEqual(replay['normalized_output'], original['normalized_output'])
-        self.assertTrue(Path(replay['normalized_output']).is_file() is False)
-        self.assertTrue((Path(replay['normalized_output']) / 'forensic_records.db').is_file())
+        self.assertEqual(replay['normalized_output'], original['normalized_output'])
+        self.assertEqual(replay['timeline_output'], original['timeline_output'])
+        self.assertTrue((self.run / 'normalized' / 'forensic_records.db').is_file())
+        self.assertTrue((self.run / 'timeline' / 'timeline.db').is_file())
+        self.assertFalse(list(self.run.glob('normalized-reprocess-*')))
+        self.assertFalse(list(self.run.glob('timeline-reprocess-*')))
+        self.assertFalse(list(self.run.glob('.aurix-reprocess-*')))
+
+    def test_failed_reprocess_preserves_existing_outputs(self):
+        from parsers.aleapp_tsv_reader import sha256_file
+        with redirect_stdout(StringIO()):
+            cli._run_postprocessing(self.manifest)
+        original_n = sha256_file(self.run / 'normalized' / 'forensic_records.jsonl')
+        original_t = sha256_file(self.run / 'timeline' / 'timeline_events.jsonl')
+        old_status = (self.run / 'postprocessing_status.json').read_bytes()
+        self.write_rows('Web Visits.tsv', ['Visit Timestamp', 'URL'],
+                        [['2022-08-16 22:36:41.710000+00:00','https://example.org','unexpected']])
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(cli.PostprocessingError, 'rejected rows'):
+            cli._run_postprocessing(self.manifest, reprocess=True)
+        self.assertEqual(sha256_file(self.run / 'normalized' / 'forensic_records.jsonl'), original_n)
+        self.assertEqual(sha256_file(self.run / 'timeline' / 'timeline_events.jsonl'), original_t)
+        self.assertEqual((self.run / 'postprocessing_status.json').read_bytes(), old_status)
+        self.assertFalse(list(self.run.glob('.aurix-reprocess-*')))
 
     def test_incomplete_aleapp_refused(self):
         data = json.loads(self.manifest.read_text(encoding='utf-8'))
@@ -107,12 +126,16 @@ class TestIntegration(unittest.TestCase):
              patch.object(cli, 'attach_analysis_result'), \
              patch.object(cli, 'verify_candidate_baselines', return_value={
                  'matched': 0, 'changed_or_unavailable': 0}), \
-             patch.object(cli, '_run_postprocessing') as post:
+             patch.object(cli, '_run_postprocessing') as post, \
+             patch.object(cli, '_run_automatic_image_phase') as images, \
+             patch('image_analysis.gemini_cloud.load_configuration', return_value={}), \
+             patch('image_analysis.gemini_cloud.require_upload_authorization'):
             fake_runner.return_value.run.return_value = SimpleNamespace(status='completed')
             with redirect_stdout(StringIO()):
                 cli.main(['import', '--source', str(self.base), '--workspace', str(self.base),
                           '--case-id', 'CASE-TEST', '--aleapp-path', str(self.manifest)])
             post.assert_called_once_with(self.manifest)
+            images.assert_called_once()
 
     def test_incomplete_integrity_blocks_automatic_postprocessing(self):
         from types import SimpleNamespace
@@ -121,7 +144,10 @@ class TestIntegration(unittest.TestCase):
              patch.object(cli, 'attach_analysis_result'), \
              patch.object(cli, 'verify_candidate_baselines', return_value={
                  'matched': 0, 'changed_or_unavailable': 1}), \
-             patch.object(cli, '_run_postprocessing') as post:
+             patch.object(cli, '_run_postprocessing') as post, \
+             patch.object(cli, '_run_automatic_image_phase') as images, \
+             patch('image_analysis.gemini_cloud.load_configuration', return_value={}), \
+             patch('image_analysis.gemini_cloud.require_upload_authorization'):
             fake_runner.return_value.run.return_value = SimpleNamespace(status='completed')
             with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as error:
                 cli.main(['import', '--source', str(self.base), '--workspace', str(self.base),
@@ -130,9 +156,11 @@ class TestIntegration(unittest.TestCase):
             post.assert_not_called()
 
     def test_cli_reprocess_command(self):
-        with redirect_stdout(StringIO()):
+        with redirect_stdout(StringIO()), patch.object(cli, '_run_automatic_image_phase') as gemini:
             cli.main(['reprocess', '--run-dir', str(self.run)])
-        self.assertEqual(len(list(self.run.glob('timeline-reprocess-*/timeline.db'))), 1)
+        gemini.assert_not_called()
+        self.assertTrue((self.run / 'timeline' / 'timeline.db').is_file())
+        self.assertFalse(list(self.run.glob('timeline-reprocess-*')))
 
 
 if __name__ == '__main__':

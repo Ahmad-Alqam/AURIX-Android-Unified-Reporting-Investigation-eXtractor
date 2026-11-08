@@ -32,7 +32,7 @@ def cli() -> int:
             summary = build_timeline(input_dir=args.input,output=args.output,
                                      from_utc=args.from_utc,to_utc=args.to_utc)
             print("Raw forensic timeline created successfully.")
-            print(f"Normalized records reviewed: {summary['records_seen']:,}")
+            print(f"Normalized records inspected: {summary['records_seen']:,}")
             print(f"Timeline events: {summary['timeline_events']:,}")
             print(f"Retained outside timeline: {summary['records_seen']-summary['timeline_events']:,}")
             print(f"Category counts: {json.dumps(summary['by_category'], sort_keys=True)}")

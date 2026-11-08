@@ -46,6 +46,12 @@ MEDIA_DIRS = (
     "/sdcard/Android/media",
     "/sdcard/Download",
     "/sdcard/Documents",
+    "/sdcard/Movies",
+    "/sdcard/.Trash",
+    "/sdcard/WhatsApp",
+    "/sdcard/Telegram",
+    "/sdcard/DCIM/.thumbnails",
+    "/sdcard/Pictures/.thumbnails",
 )
 
 DISCOVERY_ROOTS = (
@@ -72,6 +78,63 @@ DISCOVERABLE_FILES = (
 )
 
 SIDECARS = ("-wal", "-shm", "-journal")
+
+# Android app-private storage. Unlike the narrow system artifact inventory,
+# these locations are discovered by content type. Cache/code_cache and
+# executables are excluded so collection remains selective and bounded.
+APP_PRIVATE_ROOTS = (
+    "/data/user/0",
+    "/data/user_de/0",
+)
+APP_EXTERNAL_ROOT = "/sdcard/Android/data"
+APP_SCAN_ROOTS = (*APP_PRIVATE_ROOTS, APP_EXTERNAL_ROOT)
+APP_SCAN_LIMIT = 7000  # per root; a truncated scan is recorded in warnings
+
+PACKAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\Z")
+APP_DATABASE_EXTS = (".db", ".db3", ".sqlite", ".sqlite3", ".realm")
+APP_CONFIG_EXTS = (".xml", ".json")
+APP_WEBVIEW_FILES = frozenset({"history", "cookies", "web data", "login data"})
+APP_MEDIA_EXTS = frozenset(IMAGES) | frozenset({
+    ".gif", ".mp4", ".m4v", ".mov", ".3gp", ".webm", ".mkv",
+    ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac", ".amr"
+})
+DISCORD_COLLECTION_ROOTS = (
+    "/data/user/0/com.discord/files",
+    "/data/user/0/com.discord/cache",
+    "/data/user_de/0/com.discord/files",
+    "/data/user_de/0/com.discord/cache",
+)
+DISCORD_CACHE_LIMIT = 750
+# Targeted image/media acquisition from recognized messaging app packages.
+# Discovery can still be incomplete; selected files are integrity-hashed.
+APP_MEDIA_FOCUS_PACKAGES = (
+    'com.discord', 'com.snapchat.android', 'com.whatsapp', 'com.whatsapp.w4b',
+    'org.telegram.messenger', 'org.thunderdog.challegram',
+    'com.instagram.android', 'com.facebook.orca',
+)
+APP_MEDIA_CACHE_LIMIT = 900  # per package/directory; truncation is a warning
+MEDIA_FOCUS_ROOTS = (
+    '/sdcard/Android/media/com.whatsapp',
+    '/sdcard/Android/media/com.whatsapp.w4b',
+    '/sdcard/Android/media/org.telegram.messenger',
+    '/sdcard/Android/media/com.snapchat.android',
+    '/sdcard/Android/media/com.instagram.android',
+    '/sdcard/Android/media/com.facebook.orca',
+    '/sdcard/Android/media/com.discord',
+)
+CACHE_MEDIA_DIRS = frozenset({'image', 'images', 'image_cache', 'imagecache',
+    'media', 'thumbnail', 'thumbnails', 'thumbs', 'photos', 'pictures',
+    'avatars', 'stickers', 'stories', 'attachments', 'glide', 'coil',
+    'picasso', 'diskcache', 'disk_cache'})
+HASHED_CACHE_NAME = re.compile(r'[0-9a-fA-F]{16,64}(?:\.[01])?\Z')
+TRASH_FILE_NAME = re.compile(r'(?:\.trashed-|trashed-|\.pending-)[^/]{1,220}\Z', re.I)
+
+DISCORD_CACHE_PREFIXES = (
+    "store_messages_cache_v", "store_channels_cache_v",
+    "store_guilds_cache_v", "store_users_cache_v",
+    "store_message", "discord_message", "message_cache"
+)
+
 
 ALLOWED_CHARS = re.compile(
     r"/[a-zA-Z0-9_./ -]{1,450}\Z"
@@ -121,10 +184,99 @@ def allowed_phone_path(path: str) -> bool:
     # Media files are allowed only inside approved directories.
     return any(
         path.startswith(base + "/")
-        and len(path[len(base) + 1:].split("/")) <= 5
-        and Path(path).suffix.lower() in IMAGES
+        and len(path[len(base) + 1:].split("/")) <= 10
+        and (Path(path).suffix.lower() in APP_MEDIA_EXTS
+             or TRASH_FILE_NAME.fullmatch(posixpath.basename(path)) is not None
+             or ('/.thumbnails/' in path and
+                 HASHED_CACHE_NAME.fullmatch(posixpath.basename(path)) is not None))
         for base in MEDIA_DIRS
     )
+
+
+def allowed_app_data_path(path: str) -> bool:
+    """Allow only selected app artifacts in rooted Android app storage.
+
+    This is intentionally separate from allowed_phone_path(), preserving
+    the original narrow system-file policy. A package path alone never
+    grants permission to copy caches, executable code, or arbitrary files.
+    """
+    if (
+        not ALLOWED_CHARS.fullmatch(path)
+        or posixpath.normpath(path) != path
+        or "//" in path
+        or "/./" in path
+    ):
+        return False
+
+    for root in APP_SCAN_ROOTS:
+        if not path.startswith(root + "/"):
+            continue
+
+        tail = path[len(root) + 1:].split("/")
+        if len(tail) < 3 or len(tail) > 11:
+            return False
+        package, directory, *relative = tail
+        if not PACKAGE_NAME.fullmatch(package) or not relative:
+            return False
+        if any(not component or component in {".", ".."} for component in tail):
+            return False
+        if any(part.lower() in {"code_cache", "lib", "tmp", "temp"}
+               for part in relative[:-1]):
+            return False
+
+        filename = relative[-1].lower()
+        # Treat SQLite sidecars as part of the same source database.
+        base = filename
+        for suffix in SIDECARS:
+            if base.endswith(suffix):
+                base = base[:-len(suffix)]
+                break
+        is_db = base.endswith(APP_DATABASE_EXTS) or base in APP_WEBVIEW_FILES
+
+        if root == APP_EXTERNAL_ROOT:
+            # Android/data/<package>/files/ may hold shared app data and media.
+            if directory != "files": return False
+            return (is_db or filename.endswith(APP_CONFIG_EXTS)
+                    or Path(filename).suffix.lower() in APP_MEDIA_EXTS
+                    or (package in APP_MEDIA_FOCUS_PACKAGES and
+                        any(part.lower() in CACHE_MEDIA_DIRS for part in relative[:-1])
+                        and HASHED_CACHE_NAME.fullmatch(filename) is not None))
+
+        # Older Discord builds stored recoverable message-related data as
+        # versioned cache files without a standard database extension. Only
+        # select named cache candidates: never indiscriminately copy cache.
+        if package == "com.discord" and directory in {"files", "cache"}:
+            if filename.startswith(DISCORD_CACHE_PREFIXES):
+                return True
+        if package in APP_MEDIA_FOCUS_PACKAGES and directory in {"cache", "files", "no_backup", "app_webview"}:
+            # Recognizable media files and hashed entries in specifically
+            # media-related folders; never indiscriminately copy caches.
+            if Path(filename).suffix.lower() in APP_MEDIA_EXTS:
+                return True
+            if any(part.lower() in CACHE_MEDIA_DIRS for part in relative[:-1]):
+                if (HASHED_CACHE_NAME.fullmatch(filename)
+                        or filename.endswith(('.bin','.dat','.cache','.blob','.thumb','.img','.0','.1','.zip','.gz'))):
+                    return True
+            if directory == 'cache' and HASHED_CACHE_NAME.fullmatch(filename):
+                return True
+        if directory == "databases":
+            return is_db
+        if directory == "shared_prefs":
+            return len(relative) == 1 and filename.endswith(".xml")
+        if directory in {"files", "no_backup", "app_webview"}:
+            return (is_db or filename.endswith(APP_CONFIG_EXTS)
+                    or Path(filename).suffix.lower() in APP_MEDIA_EXTS)
+        # Data under other app-managed buckets can contain SQLite databases.
+        if directory.startswith("app_"):
+            return is_db
+        return False
+
+    return False
+
+
+def collectable_phone_path(path: str) -> bool:
+    """Union of the fixed artifact allowlist and selected private app data."""
+    return allowed_phone_path(path) or allowed_app_data_path(path)
 
 
 class PhoneError(Exception):
@@ -195,7 +347,9 @@ class PhoneCollector:
                 f"({type(exc).__name__})."
             ) from None
 
-        if len(result.stdout) > 128_000:
+        # App-private discovery can produce thousands of short paths. Keep
+        # response memory bounded, while allowing larger *listing* results.
+        if len(result.stdout) > 2_000_000:
             raise PhoneError(
                 "Unexpectedly long device response"
             )
@@ -312,8 +466,9 @@ class PhoneCollector:
         """
         Locate supported candidate files on the phone.
 
-        Search narrowly for supported artifact filenames, plus images
-        in approved shared-storage folders.
+        Search supported system artifacts, app-private databases and
+        shared preferences, and image files from approved storage roots.
+        This is not a full filesystem image.
         """
 
         found = []
@@ -415,11 +570,107 @@ class PhoneCollector:
                     f"Media directory not accessible: {base}"
                 )
 
-        # Remove duplicate paths while maintaining order.
+        # Important: this targeted scan runs BEFORE the generic per-root cap.
+        # Otherwise popular system apps may exhaust that cap before Discord.
+        # Only named Discord caches are retained; never copy entire caches.
+        for root in DISCORD_COLLECTION_ROOTS:
+            try:
+                paths = self._text(
+                    f"find {shlex.quote(root)} -maxdepth 7 -type f "
+                    f"-print 2>&1 | head -n {DISCORD_CACHE_LIMIT + 1}",
+                    timeout=60
+                ).splitlines()
+                if len(paths) > DISCORD_CACHE_LIMIT:
+                    warnings.append(f"Discord cache listing truncated: {root}")
+                if any(p.startswith("find:") or "Permission denied" in p for p in paths):
+                    warnings.append(f"Discord cache not fully accessible: {root}")
+                found.extend(p for p in paths[:DISCORD_CACHE_LIMIT]
+                             if allowed_app_data_path(p)
+                             and Path(p).name.casefold().startswith(DISCORD_CACHE_PREFIXES))
+            except PhoneError:
+                warnings.append(f"Discord cache listing unavailable: {root}")
+
+        # Deep app-media targeted scans. Keep these before the general cap
+        # so popular system packages do not hide WhatsApp/Snapchat media.
+        for app_root in APP_PRIVATE_ROOTS:
+            for package in APP_MEDIA_FOCUS_PACKAGES:
+                for bucket in ('cache', 'files', 'app_webview'):
+                    base = f'{app_root}/{package}/{bucket}'
+                    try:
+                        entries = self._text(
+                            f"if test -d {shlex.quote(base)}; then "
+                            f"find {shlex.quote(base)} -maxdepth 8 -type f "
+                            f"-print 2>&1 | head -n {APP_MEDIA_CACHE_LIMIT + 1}; fi",
+                            timeout=65).splitlines()
+                        if len(entries) > APP_MEDIA_CACHE_LIMIT:
+                            warnings.append(f'App-media scan truncated: {base}')
+                        if any(x.startswith('find:') or 'Permission denied' in x for x in entries):
+                            warnings.append(f'App-media directory scan incomplete: {base}')
+                        found.extend(x for x in entries[:APP_MEDIA_CACHE_LIMIT]
+                                     if allowed_app_data_path(x))
+                    except PhoneError:
+                        warnings.append(f'App-media scan unavailable: {base}')
+
+        for base in MEDIA_FOCUS_ROOTS:
+            try:
+                entries = self._text(
+                    f"if test -d {shlex.quote(base)}; then "
+                    f"find {shlex.quote(base)} -maxdepth 10 -type f "
+                    "-print 2>&1 | head -n 3501; fi", timeout=75).splitlines()
+                if len(entries) > 3500:
+                    warnings.append(f'App shared-media scan truncated: {base}')
+                found.extend(x for x in entries[:3500] if allowed_phone_path(x))
+            except PhoneError:
+                warnings.append(f'App shared-media scan unavailable: {base}')
+
+        # App-private databases and selected configuration files are not
+        # identifiable from the historical fixed-filename list. Discover
+        # them by *structure and format*, never by guessing file paths.
+        # find uses its default -P behavior (no symlink traversal).
+        # Do not walk ordinary caches, executable libraries, or temporary directories.
+        app_expression = (
+            r"\( -type d \( -name cache -o -name code_cache "
+            r"-o -name lib -o -name tmp -o -name temp \) -prune \) -o "
+            r"\( -type f \( -path '*/databases/*' "
+            "-o -path '*/shared_prefs/*' "
+            "-o -name '*.db' -o -name '*.db3' "
+            "-o -name '*.sqlite' -o -name '*.sqlite3' "
+            "-o -name '*.realm' -o -name '*-wal' "
+            "-o -name '*-shm' -o -name '*-journal' "
+            "-o -name '*.xml' -o -name '*.json' "
+            "-o -name '*.jpg' -o -name '*.jpeg' "
+            "-o -name '*.png' -o -name '*.webp' -o -name '*.heic' "
+            "-o -name '*.mp4' -o -name '*.mov' -o -name '*.m4a' "
+            "-o -name '*.mp3' -o -name '*.opus' -o -name '*.ogg' "
+            "-o -name 'History' -o -name 'Cookies' "
+            r"-o -name 'Web Data' -o -name 'Login Data' \) "
+            r"-print \)"
+        )
+        for root in APP_SCAN_ROOTS:
+            script = (
+                f"find {shlex.quote(root)} -maxdepth 11 "
+                f"{app_expression} 2>&1 | head -n {APP_SCAN_LIMIT + 1}"
+            )
+            try:
+                lines = self._text(script, timeout=120).splitlines()
+            except PhoneError:
+                warnings.append(f"App-data scan unavailable: {root}")
+                continue
+
+            if len(lines) > APP_SCAN_LIMIT:
+                warnings.append(f"App-data listing truncated: {root}")
+            if any(line.startswith("find:") or "Permission denied" in line
+                   for line in lines):
+                warnings.append(f"App-data scan incomplete: {root}")
+            found.extend(path for path in lines[:APP_SCAN_LIMIT]
+                         if allowed_app_data_path(path))
+
+        # Remove duplicate paths while maintaining order. Prioritize the
+        # original system/media candidates, then app-private artifacts.
         return (
             list(dict.fromkeys(
                 p for p in found
-                if allowed_phone_path(p)
+                if collectable_phone_path(p)
             )),
             warnings
         )
@@ -511,13 +762,18 @@ class PhoneCollector:
 
         records = []
         seen = set()
+        excluded_by_policy = 0
 
         budget = max_total_mb * 1024 * 1024
         file_limit = max_file_mb * 1024 * 1024
 
         for remote in paths:
+            if not collectable_phone_path(remote):
+                raise PhoneError("Discovery returned a disallowed device path")
 
             categories = classify(remote)
+            if allowed_app_data_path(remote):
+                categories = sorted(set(categories) | {"app_private_data"})
             seen.update(categories)
 
             record = {
@@ -563,11 +819,19 @@ class PhoneCollector:
 
                 expected = int(size_text)
 
-                if (
-                    expected > file_limit
-                    or expected > budget
-                ):
-                    record["status"] = "skipped_size_limit"
+                if expected > file_limit or expected > budget:
+                    # These are explicitly OUTSIDE the selected acquisition
+                    # scope, not a failed hash verification. Retain the
+                    # exclusion in the manifest instead of silently dropping
+                    # it, and allow ALEAPP to parse the successfully collected
+                    # subset. Actual transfer/integrity failures still block.
+                    excluded_by_policy += 1
+                    record["status"] = "excluded_size_policy"
+                    record["reason"] = (
+                        "per_file_limit" if expected > file_limit
+                        else "remaining_total_budget"
+                    )
+                    record["size_bytes"] = expected
 
                 else:
                     # Copy selected file to temporary local storage.
@@ -642,12 +906,41 @@ class PhoneCollector:
             ) as error:
 
                 record["reason"] = type(error).__name__
+                # Do not hide why a live-file transfer failed. Keep diagnostics
+                # bounded and whitespace-normalized; never include file bytes.
+                record["failure_detail"] = " ".join(str(error).split())[:240]
 
             finally:
                 # Delete incomplete temporary transfers.
                 partial.unlink(missing_ok=True)
 
             records.append(record)
+            if len(records) % 25 == 0:
+                collected_count = sum(r["status"] == "collected" for r in records)
+                print(
+                    f"[USB] {len(records)}/{len(paths)} candidates handled; "
+                    f"{collected_count} files collected",
+                    flush=True,
+                )
+
+        if excluded_by_policy:
+            warnings.append(
+                f"{excluded_by_policy} discovered candidate file(s) were "
+                "excluded by the configured collection size/budget policy. "
+                "They were NOT acquired or analyzed by ALEAPP."
+            )
+
+        failed_count = sum(row["status"] == "failed" for row in records)
+        collected_count = sum(row["status"] == "collected" for row in records)
+        if failed_count:
+            warnings.append(
+                f"PARTIAL USB ACQUISITION: {failed_count} discovered candidate "
+                "file(s) failed collection. Inspect each 'failed' manifest record, "
+                "including reason/failure_detail. These files were NOT acquired."
+            )
+            print(
+                f"[USB] WARNING: {failed_count} file(s) were not collected; "
+                "inspect failed records in manifest.json.", flush=True)
 
         # Report candidate categories that were not discovered.
         for category in CATEGORIES:
@@ -657,9 +950,54 @@ class PhoneCollector:
                     "No candidate discovered for: " + category
                 )
 
+        app_records = [record for record in records
+                       if "app_private_data" in record["categories"]]
+        app_packages = set()
+        for record in app_records:
+            source = record["source_path"]
+            for root in APP_SCAN_ROOTS:
+                if source.startswith(root + "/"):
+                    app_packages.add(source[len(root) + 1:].split("/", 1)[0])
+                    break
+        print(
+            f"App-private acquisition: {len(app_records)} candidates across "
+            f"{len(app_packages)} package directories; "
+            f"{sum(record['status'] == 'collected' for record in app_records)} collected; "
+            f"{sum(record['status'] == 'excluded_size_policy' for record in app_records)} "
+            "excluded by size/budget.",
+            flush=True,
+        )
+
         return write_manifest(
             run,
             "rooted_usb",
             records,
-            warnings
+            warnings,
+            acquisition_scope="selective_rooted_usb_including_app_private_data",
+            scan_status=(
+                "incomplete" if (failed_count or excluded_by_policy or any(
+                    "truncated" in warning.lower()
+                    or "scan incomplete" in warning.lower()
+                    or "not accessible" in warning.lower()
+                    or "scan unavailable" in warning.lower()
+                    for warning in warnings))
+                else "completed"
+            ),
+            integrity_scope="selected_collected_files_sha256_only",
+            scan_details={
+                "collected_files": collected_count,
+                "failed_candidate_files": failed_count,
+                "app_private_candidate_files": len(app_records),
+                "app_package_directories_with_candidates": len(app_packages),
+                "app_private_collected_files": sum(
+                    row["status"] == "collected" for row in app_records
+                ),
+                "excluded_size_policy_files": excluded_by_policy,
+            },
+            scope_note=(
+                "Selective, non-atomic rooted acquisition of approved system, "
+                "media, and app-private artifacts. Missing or unparsed data "
+                "does not prove absence. Database snapshots may be inconsistent "
+                "on a live device; ALEAPP support varies by application."
+            ),
         )

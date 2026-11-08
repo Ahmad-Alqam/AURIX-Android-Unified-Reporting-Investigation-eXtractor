@@ -53,3 +53,6 @@ timeline.db
 desktop.ini
 Thumbs.db
 .DS_Store
+# Forensic archives
+*.zip
+*.rar

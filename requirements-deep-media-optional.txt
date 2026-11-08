@@ -1,0 +1,4 @@
+# Optional: decode HEIC/HEIF/AVIF for Gemini when supported by this OS/Python version.
+# Regular JPG/PNG/WebP/GIF/BMP and SQLite extraction do not require this.
+pillow-heif>=0.20,<2
+# Optional video thumbnail extraction requires the separate FFmpeg executable on PATH.

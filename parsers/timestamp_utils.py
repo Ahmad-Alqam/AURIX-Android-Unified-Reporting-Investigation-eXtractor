@@ -26,6 +26,8 @@ def parse_timestamp(value: Optional[str]) -> TimestampResult:
     if value is None or not str(value).strip():
         return TimestampResult(None, None, "missing", None)
     raw = str(value).strip()
+    if raw.casefold() in {"unknown", "n/a", "not available", "null", "none"}:
+        return TimestampResult(None, raw, "missing", None)
     if _DATE_ONLY.fullmatch(raw):
         try:
             datetime.strptime(raw, "%Y-%m-%d")

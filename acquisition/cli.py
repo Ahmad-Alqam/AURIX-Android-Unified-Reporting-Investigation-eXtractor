@@ -3,7 +3,8 @@
 
 import argparse
 import json
-import uuid
+import shutil
+import tempfile
 
 from pathlib import Path
 
@@ -22,9 +23,9 @@ from .dataset_importer import import_dataset
 from .artifact_discovery import CATEGORIES
 from .candidate_view import CandidateViewError, build_candidate_view
 from .report_dedup import deduplicate_report
-from .source_consistency import verify_candidate_baselines
-from .phone_collector import PhoneCollector, PhoneError
-from integrity.integrity_verification import IntegrityError
+from .source_consistency import verify_candidate_baselines, _safe_candidate
+from .phone_collector import PhoneCollector, PhoneError, collectable_phone_path
+from integrity.integrity_verification import IntegrityError, sha256_file
 from parsers.parser_manager import normalize_aleapp
 from timeline.timeline_builder import build_timeline
 from .aleapp_runner import _write_json_atomic
@@ -35,6 +36,165 @@ DEFAULT_WORKSPACE = Path("C:/AURIX-Cases")
 
 class PostprocessingError(RuntimeError):
     """Normalization or timeline could not be completed safely."""
+
+
+def _verified_usb_subset(manifest_path: Path, snapshot: dict) -> dict:
+    """Verify every captured USB file BEFORE allowing ALEAPP to read a partial set.
+
+    Missing/failed phone files are NOT treated as acquired, while every
+    successfully collected file must still pass SHA-256 and path checks.
+    Fail closed if the local collected set was changed or its paths are unsafe.
+    """
+    run = Path(manifest_path).parent
+    if snapshot.get("source_type") != "rooted_usb":
+        raise AleappError("USB input manifest has an unexpected source type")
+
+    records = snapshot.get("records")
+    if not isinstance(records, list) or not records:
+        raise AleappError("USB acquisition produced no candidate records")
+
+    accepted = {"collected", "failed", "excluded_size_policy"}
+    if any(not isinstance(row, dict) or row.get("status") not in accepted
+           for row in records):
+        raise AleappError("USB manifest contains an unsupported candidate status")
+
+    verified = 0
+    partial = 0
+    for row in records:
+        if row["status"] != "collected":
+            partial += 1
+            continue
+
+        source = row.get("source_path")
+        relative = row.get("local_path")
+        digest = row.get("sha256")
+        expected_size = row.get("size_bytes")
+        if (not isinstance(source, str) or not collectable_phone_path(source)
+                or not isinstance(relative, str)
+                or relative != "collected/" + source.lstrip("/")
+                or not isinstance(digest, str)
+                or len(digest) != 64
+                or any(c not in "0123456789abcdefABCDEF" for c in digest)
+                or isinstance(expected_size, bool)
+                or not isinstance(expected_size, int) or expected_size < 0):
+            raise AleappError("USB manifest contains invalid collected-file metadata")
+        try:
+            source_file = _safe_candidate(run, relative)
+            actual_hash, actual_size = sha256_file(source_file, expected_size)
+        except (IntegrityError, OSError, ValueError) as error:
+            raise AleappError("Captured USB evidence failed pre-analysis integrity verification"
+                              ) from error
+        if actual_hash.lower() != digest.lower() or actual_size != expected_size:
+            raise AleappError("Captured USB evidence hash or size does not match manifest")
+        verified += 1
+
+    if not verified:
+        raise AleappError("USB acquisition has no successfully verified collected files")
+    return {"verified_collected": verified, "not_collected": partial,
+            "partial": bool(partial) or snapshot.get("scan_status") == "incomplete"}
+
+
+def _reprocess_in_place(*, run_dir: Path, manifest_path: Path,
+                        aleapp_output: Path, case: dict) -> dict:
+    """Rebuild into normal directories, never creating permanent per-fix folders.
+
+    ALEAPP source and acquisition manifest are read-only. New normalized and
+    timeline outputs are validated in a temporary sibling BEFORE existing
+    outputs are renamed. On a handled publishing failure we restore both
+    previous directories. Temporary rollback data is retained if restoration
+    itself fails, so recovery remains possible.
+    """
+    current_normalized = run_dir / "normalized"
+    current_timeline = run_dir / "timeline"
+    status_path = run_dir / "postprocessing_status.json"
+    for location in (current_normalized, current_timeline):
+        if location.is_symlink() or (location.exists() and not location.is_dir()):
+            raise PostprocessingError("Unexpected output directory type or symlink: " + str(location))
+    if status_path.is_symlink() or (status_path.exists() and not status_path.is_file()):
+        raise PostprocessingError("Unexpected status file type or symlink: " + str(status_path))
+
+    prior_status = {}
+    if status_path.is_file():
+        with status_path.open("r", encoding="utf-8") as stream:
+            prior_status = json.load(stream)
+        if not isinstance(prior_status, dict):
+            raise PostprocessingError("Postprocessing status must be a JSON object")
+
+    workspace = Path(tempfile.mkdtemp(prefix=".aurix-reprocess-", dir=str(run_dir)))
+    new_norm, new_timeline = workspace / "normalized", workspace / "timeline"
+    old_norm, old_timeline = workspace / "previous-normalized", workspace / "previous-timeline"
+    publish_complete = False
+    try:
+        print("Rebuilding normalized records from existing ALEAPP exports...", flush=True)
+        normalized = normalize_aleapp(aleapp_output=aleapp_output,
+                                     manifest_path=manifest_path, output=new_norm)
+        if normalized["rows_rejected"]:
+            raise PostprocessingError(
+                "Normalization rejected rows; previous outputs were preserved"
+            )
+        print("Rebuilding forensic timeline...", flush=True)
+        timeline = build_timeline(input_dir=new_norm, output=new_timeline)
+        # Provenance should point to the final installed path, not the
+        # temporary staging path that will be removed after publication.
+        timeline_provenance = new_timeline / "timeline_provenance.json"
+        provenance = json.loads(timeline_provenance.read_text(encoding="utf-8"))
+        provenance["normalized_directory"] = str(current_normalized)
+        timeline_provenance.write_text(json.dumps(provenance, indent=2, ensure_ascii=False) + "\n",
+                                       encoding="utf-8")
+
+        status = dict(prior_status)  # retain independent Gemini state
+        status.update({
+            "case_id": case["case_id"], "run_id": case["run_id"],
+            "mode": "reprocess", "aleapp_output": str(aleapp_output),
+            "normalized_output": str(current_normalized),
+            "timeline_output": str(current_timeline),
+            "status": "completed", "normalization": "completed", "timeline": "completed",
+            "normalized_records": normalized["records_normalized"],
+            "normalization_rejected_rows": 0,
+            "timeline_events": timeline["timeline_events"],
+            "caveat": "Source ALEAPP plugin-level failures are not independently verified by this step",
+        })
+        moved_old_norm = moved_old_timeline = moved_new_norm = moved_new_timeline = False
+        try:
+            if current_normalized.exists():
+                current_normalized.rename(old_norm)
+                moved_old_norm = True
+            if current_timeline.exists():
+                current_timeline.rename(old_timeline)
+                moved_old_timeline = True
+            new_norm.rename(current_normalized)
+            moved_new_norm = True
+            new_timeline.rename(current_timeline)
+            moved_new_timeline = True
+            _write_json_atomic(status_path, status)
+            publish_complete = True
+        except Exception:
+            # Restore original output directories if publishing fails.
+            try:
+                if moved_new_timeline:
+                    current_timeline.rename(new_timeline)
+                if moved_new_norm:
+                    current_normalized.rename(new_norm)
+                if moved_old_timeline:
+                    old_timeline.rename(current_timeline)
+                if moved_old_norm:
+                    old_norm.rename(current_normalized)
+            except Exception as rollback_error:
+                raise PostprocessingError(
+                    "Publishing failed and rollback could not finish. Recover outputs "
+                    f"from {workspace}: {rollback_error}"
+                ) from rollback_error
+            raise
+        print(f"Normalization: {normalized['records_normalized']:,} records; 0 rejected", flush=True)
+        print(f"Timeline: {timeline['timeline_events']:,} events", flush=True)
+        print("Updated:", current_normalized, "and", current_timeline, flush=True)
+        return status
+    finally:
+        # A failed rollback retains workspace to avoid destroying last good outputs.
+        if publish_complete or (
+            not old_norm.exists() and not old_timeline.exists()
+        ):
+            shutil.rmtree(workspace)
 
 
 def _run_postprocessing(manifest_path: Path, *, reprocess: bool = False) -> dict:
@@ -77,7 +237,10 @@ def _run_postprocessing(manifest_path: Path, *, reprocess: bool = False) -> dict
     if not (aleapp_output / "_TSV Exports").is_dir():
         raise PostprocessingError("ALEAPP report is missing _TSV Exports")
 
-    tag = ("-reprocess-" + uuid.uuid4().hex[:12]) if reprocess else ""
+    if reprocess:
+        return _reprocess_in_place(run_dir=run_dir, manifest_path=manifest_path,
+                                   aleapp_output=aleapp_output, case=case)
+    tag = ""
     normalized_dir = run_dir / ("normalized" + tag)
     timeline_dir = run_dir / ("timeline" + tag)
     status_path = run_dir / ("postprocessing_status" + tag + ".json")
@@ -144,6 +307,48 @@ def _run_postprocessing(manifest_path: Path, *, reprocess: bool = False) -> dict
         ) from exc
 
 
+
+def _run_automatic_image_phase(manifest_path: Path, *, evidence_root: Path | None = None,
+                               postprocessing_status_path: Path | None = None) -> dict:
+    """Run only the authorized, resumable Gemini image stage.
+
+    The ALEAPP report, acquisition manifest, normalization and timeline are not
+    modified. No legacy local model is imported or used.
+    """
+    from image_analysis.gemini_stage import run_gemini_stage
+
+    run = Path(manifest_path).parent.resolve(strict=True)
+    summary_status = (Path(postprocessing_status_path) if postprocessing_status_path is not None
+                      else run / "postprocessing_status.json")
+    if summary_status.is_file():
+        previous = json.loads(summary_status.read_text(encoding="utf-8"))
+        previous["image_analysis"] = "running"
+        previous["pipeline_status"] = "running"
+        _write_json_atomic(summary_status, previous)
+    try:
+        print("Starting cloud Gemini Image Analysis (free-tier, resumable)...", flush=True)
+        result = run_gemini_stage(run_dir=run, evidence_root=evidence_root)
+        if summary_status.is_file():
+            previous = json.loads(summary_status.read_text(encoding="utf-8"))
+            previous["image_analysis"] = result["status"]
+            previous["pipeline_status"] = result["status"]
+            previous["image_cloud_output"] = str(run / result["output_names"]["cloud"])
+            previous["image_stage_status"] = str(run / "image-auto-gemini-status.json")
+            _write_json_atomic(summary_status, previous)
+        print("Image Analysis result:", result["status"], "(unverified AI leads)", flush=True)
+        return result
+    except Exception as exc:
+        if summary_status.is_file():
+            previous = json.loads(summary_status.read_text(encoding="utf-8"))
+            previous["image_analysis"] = "failed"
+            previous["pipeline_status"] = "failed"
+            previous["image_error_type"] = type(exc).__name__
+            previous["image_error_message"] = str(exc)[:300]
+            _write_json_atomic(summary_status, previous)
+        raise PostprocessingError("Gemini image stage failed; ALEAPP/normalization/timeline preserved: "
+                                  + str(exc)) from exc
+
+
 def main(argv=None):
 
     parser = argparse.ArgumentParser(
@@ -177,6 +382,16 @@ def main(argv=None):
         "--run-dir", required=True, type=Path,
         help="Existing run-*/ directory containing manifest.json and aleapp-report/"
     )
+
+    # Reuse the existing GEMINI stage without re-running ALEAPP or postprocessing.
+    resume_image = sub.add_parser(
+        "resume-image", help="View/resume Gemini stage only (no acquisition, ALEAPP or parsing)"
+    )
+    resume_image.add_argument("--run-dir", type=Path, required=True)
+    resume_image.add_argument("--evidence-root", type=Path,
+                              help="Original Android extraction root, required for imports")
+    resume_image.add_argument("--report-only", action="store_true",
+                              help="Rebuild local partial gallery without making cloud requests")
 
     # Option 1: Existing forensic dataset.
     imported = sub.add_parser(
@@ -220,9 +435,26 @@ def main(argv=None):
         help="Confirm authority to collect data from this device"
     )
 
-    # Shared configuration for both source types.
-    for command in (imported, usb):
+    usb.add_argument(
+        "--strict-usb-inventory", action="store_true",
+        help="Block ALEAPP if any candidate was not acquired or a scan is incomplete"
+    )
 
+    recover_usb = sub.add_parser(
+        "analyze-collected-usb",
+        help="Resume ALEAPP on existing SHA-256 verified USB captures; no phone transfer"
+    )
+    recover_usb.add_argument(
+        "--run-dir", required=True, type=Path,
+        help="Existing blocked run-*/ with manifest.json and collected/"
+    )
+    recover_usb.add_argument(
+        "--strict-usb-inventory", action="store_true",
+        help="Block ALEAPP if the earlier USB acquisition was incomplete"
+    )
+
+    # Shared ALEAPP resource controls for import, phone capture, and recovery.
+    for command in (imported, usb, recover_usb):
         command.add_argument(
             "--workspace",
             type=Path,
@@ -236,7 +468,7 @@ def main(argv=None):
 
         command.add_argument(
             "--case-id",
-            required=True
+            required=(command is not recover_usb)
         )
 
         command.add_argument(
@@ -322,11 +554,33 @@ def main(argv=None):
             parser.exit(1, "Report deduplication failed (" + type(error).__name__
                         + "): " + str(error) + "\n")
 
+    if args.mode == "resume-image":
+        try:
+            from image_analysis.gemini_stage import run_gemini_stage
+            result = run_gemini_stage(run_dir=args.run_dir,
+                                      evidence_root=args.evidence_root,
+                                      report_only=args.report_only)
+            if not args.report_only:
+                status_file = args.run_dir / "postprocessing_status.json"
+                if status_file.is_file():
+                    previous = json.loads(status_file.read_text(encoding="utf-8"))
+                    previous["image_analysis"] = result["status"]
+                    previous["pipeline_status"] = result["status"]
+                    previous["image_cloud_output"] = str(args.run_dir / result["output_names"]["cloud"])
+                    previous["image_stage_status"] = str(args.run_dir / "image-auto-gemini-status.json")
+                    _write_json_atomic(status_file, previous)
+            return
+        except Exception as error:
+            parser.exit(1, "Gemini view/resume failed (" + type(error).__name__
+                        + "): " + str(error) + "\n")
+
     if args.mode == "reprocess":
         try:
             run_dir = args.run_dir.expanduser().resolve(strict=True)
             if not run_dir.is_dir():
                 raise PostprocessingError("--run-dir must be an existing directory")
+            # Rebuild the existing normalization/timeline directories in place.
+            # Gemini results remain independent and are never rerun.
             _run_postprocessing(run_dir / "manifest.json", reprocess=True)
             return
         except (OSError, ValueError, PostprocessingError, json.JSONDecodeError) as error:
@@ -355,11 +609,35 @@ def main(argv=None):
     if args.aleapp_profile and not (args.with_aleapp or args.aleapp_path):
         parser.error("--aleapp-profile requires --with-aleapp or --aleapp-path")
 
-    # Require explicit authorization for USB collection.
+    # Require explicit authorization for NEW USB collection. Recovery never
+    # connects to a device and only consumes an existing acquired case.
     if args.mode == "usb" and not args.authorized:
-        parser.error(
-            "USB collection requires --authorized"
+        parser.error("USB collection requires --authorized")
+    if args.mode == "analyze-collected-usb":
+        if not (args.with_aleapp or args.aleapp_path):
+            parser.error("analyze-collected-usb requires --with-aleapp or --aleapp-path")
+        if args.run_dir.is_symlink():
+            parser.error("Existing run must not be a symbolic link")
+        try:
+            args.run_dir = args.run_dir.expanduser().resolve(strict=True)
+        except OSError as error:
+            parser.error("Existing run directory is unavailable: " + str(error))
+        if not args.run_dir.is_dir() or not args.run_dir.name.startswith("run-"):
+            parser.error("--run-dir must point to a valid existing run-* directory")
+        args.workspace = args.run_dir.parent.parent
+
+    # Fail early BEFORE a potentially 30+ minute ALEAPP run if free cloud
+    # configuration is missing. Never send a forensic file during preflight.
+    if args.with_aleapp or args.aleapp_path:
+        from image_analysis.gemini_cloud import (
+            GeminiValidationError, load_configuration, require_upload_authorization
         )
+        try:
+            require_upload_authorization(load_configuration(Path(__file__).resolve().parent.parent))
+        except GeminiValidationError as error:
+            parser.exit(2, "Gemini preflight failed (no upload attempted): "
+                        + str(error) + "\n")
+        print("Gemini configuration ready (Free Tier confirmation is user-supplied).", flush=True)
 
     try:
         args.workspace.mkdir(parents=True, exist_ok=True)
@@ -397,16 +675,32 @@ def main(argv=None):
                 acquisition_scope=args.scope
             )
 
-        else:
-
+        elif args.mode == "usb":
             collector = PhoneCollector(args.adb_path)
-
             manifest = collector.collect(
                 args.workspace,
                 args.case_id,
                 args.max_file_mb,
                 args.max_total_mb
             )
+
+        else:
+            # Do not reacquire or overwrite anything from the phone.
+            # The earlier blocked run has already been captured and hashed.
+            manifest = args.run_dir / "manifest.json"
+            if not manifest.is_file() or manifest.is_symlink():
+                raise AleappError("Existing USB run is missing a safe manifest.json")
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            if (saved.get("case_id") != args.run_dir.parent.name
+                    or saved.get("run_id") != args.run_dir.name
+                    or saved.get("source_type") != "rooted_usb"):
+                raise AleappError("Existing USB run manifest identifiers/type mismatch")
+            if any((args.run_dir / name).exists() or (args.run_dir / name).is_symlink()
+                   for name in ("aleapp-report", "normalized", "timeline",
+                                "postprocessing_status.json")):
+                raise AleappError("Run already has ALEAPP/postprocessing outputs; "
+                                  "refusing to overwrite. Use the existing results.")
+            print("Resuming already collected USB subset (NO ADB transfer).", flush=True)
 
         print("Acquisition manifest ready:", manifest, flush=True)
         if aleapp is not None:
@@ -421,21 +715,62 @@ def main(argv=None):
             snapshot = json.loads(manifest.read_text(encoding="utf-8"))
             incomplete = snapshot.get("scan_status") == "incomplete"
             candidate_failures = sum(
-                rec.get("status") in {"failed", "skipped_budget", "skipped_size_limit"}
+                rec.get("status") in {"failed", "skipped_budget", "skipped_size_limit",
+                                      "excluded_size_policy"}
                 for rec in snapshot["records"]
             )
             linked_entries = snapshot.get("scan_details", {}).get("excluded_links", 0)
-            if incomplete or candidate_failures or not snapshot["records"] or linked_entries:
+            usb_subset = None
+            blocked = bool(linked_entries) or not snapshot["records"]
+            if args.mode in {"usb", "analyze-collected-usb"} and not blocked:
+                # A rooted phone is live and inherently selective. A few
+                # volatile/unavailable app files must not discard thousands of
+                # intact collected artifacts. NEVER infer complete coverage.
+                usb_subset = _verified_usb_subset(manifest, snapshot)
+                if args.strict_usb_inventory and (usb_subset["partial"] or incomplete):
+                    blocked = True
+            elif args.mode == "import":
+                # Directory imports preserve their existing strict inventory gate.
+                blocked = blocked or incomplete or bool(candidate_failures)
+
+            if blocked:
                 attach_analysis_state(
                     manifest, "blocked_by_incomplete_inventory",
-                    detail=("Scan incomplete, linked paths excluded, no candidate files, "
-                            "or candidate files are not hashed/collected")
+                    detail=("Incomplete or unsafe candidate inventory; strict import/USB "
+                            "rules prevent analysis")
                 )
                 raise AleappError(
-                    "Candidate inventory incomplete, has linked paths, "
-                    "or contains failed/skipped files; "
-                    "review the manifest before analysis"
+                    "Candidate inventory incomplete or unsafe; "
+                    "inspect collected and failed records in manifest.json"
                 )
+
+            if usb_subset is not None:
+                input_integrity_scope = "sha256_verified_captured_usb_files_only_not_full_device"
+                if usb_subset["partial"]:
+                    # Keep incompleteness visible in forensic provenance.
+                    snapshot["analysis_input_coverage"] = {
+                        "status": "partial_usb_subset",
+                        **usb_subset,
+                        "note": "Only verified acquired files are passed to ALEAPP. "
+                                "Missing/unavailable candidates are not analyzed; "
+                                "full device coverage is NOT established."
+                    }
+                    snapshot.setdefault("warnings", []).append(
+                        "PARTIAL USB ACQUISITION: ALEAPP will parse only SHA-256 "
+                        "verified collected files; missing/failed candidates remain "
+                        "unacquired and are listed in manifest records."
+                    )
+                    _write_json_atomic(manifest, snapshot)
+                    print(
+                        "WARNING: PARTIAL USB acquisition. "
+                        f"{usb_subset['verified_collected']} hash-verified files; "
+                        f"{usb_subset['not_collected']} candidates not collected. "
+                        "ALEAPP will analyze only the verified subset; "
+                        "full-device coverage is NOT claimed.", flush=True)
+                else:
+                    print(
+                        f"USB input verified: {usb_subset['verified_collected']} "
+                        "collected file(s), SHA-256 matched.", flush=True)
             if args.aleapp_input_mode == "candidate-view":
                 print("Building limited hash-verified ALEAPP input view...", flush=True)
                 try:
@@ -454,7 +789,6 @@ def main(argv=None):
                     "ALEAPP candidate-view triage omits any files not selected by AURIX; "
                     "artifact completeness is NOT established"
                 )
-                from .aleapp_runner import _write_json_atomic
                 _write_json_atomic(manifest, view_data)
                 print(f"LIMITED TRIAGE: {view_result.report['staged_files']} verified input files; "
                       f"{view_result.report['hardlinked_working_alias_files']} working alias links, "
@@ -535,7 +869,7 @@ def main(argv=None):
         print("Warnings:", len(data["warnings"]))
 
         print(
-            "Review manifest warnings before interpreting results."
+            "Inspect manifest warnings before interpreting results."
         )
 
         if aleapp is not None and (result.status != "completed"
@@ -552,6 +886,9 @@ def main(argv=None):
         # its SHA-256 is included in the normalization provenance.
         if aleapp is not None:
             _run_postprocessing(manifest)
+            _run_automatic_image_phase(
+                manifest,
+                evidence_root=args.source if args.mode == "import" else None)
 
     except (
         OSError,
