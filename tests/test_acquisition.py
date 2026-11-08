@@ -437,7 +437,10 @@ class AcquisitionTests(unittest.TestCase):
 
             # The fake ALEAPP only exercises the CLI contract. It does not
             # produce _TSV Exports, so test normalization separately.
-            with patch.object(aurix_main.cli, "_run_postprocessing") as postprocess:
+            with patch.object(aurix_main.cli, "_run_postprocessing") as postprocess, \
+                 patch.object(aurix_main.cli, "_run_automatic_image_phase") as gemini, \
+                 patch("image_analysis.gemini_cloud.load_configuration", return_value={}), \
+                 patch("image_analysis.gemini_cloud.require_upload_authorization"):
                 aurix_main.cli.main([
                     "import",
                     "--source", str(source),
@@ -446,6 +449,7 @@ class AcquisitionTests(unittest.TestCase):
                     "--aleapp-path", str(fake_aleapp)
                 ])
             postprocess.assert_called_once()
+            gemini.assert_called_once()
 
             [run_directory] = list(
                 (root / "workspace" / "CASE-ALEAPP-CLI").iterdir()

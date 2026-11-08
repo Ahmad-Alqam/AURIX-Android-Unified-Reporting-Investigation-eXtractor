@@ -67,34 +67,69 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _scan_output(root: Path, limit_bytes: int | None = None, *, full_count: bool = False) -> tuple[int, int]:
-    """Count generated regular files; reject links and other special objects.
+def _scan_output(
+    root: Path,
+    limit_bytes: int | None = None,
+    *,
+    full_count: bool = False,
+    allow_transient_missing: bool = False,
+) -> tuple[int, int]:
+    """Count output files, rejecting links/reparse points and special objects.
 
-    This is a periodic observation, not a filesystem quota. A configured
-    limit may temporarily be exceeded between measurements. AURIX never
-    erases generated files. None disables the output-size cap.
+    ALEAPP can remove temporary files/directories while the monitor is
+    enumerating them. Only a FileNotFoundError for an *already enumerated*
+    descendant is tolerable during a running-process snapshot. Other errors
+    (including permission errors), unsafe objects, and a missing output root
+    remain fatal. The post-process final scan is strict.
+
+    This is periodic observation, not an atomic snapshot or filesystem quota.
+    A configured size limit may be exceeded between measurements. AURIX does
+    not erase generated files. None disables the output-size cap.
     """
+    root = Path(root)
     total = 0
     count = 0
     pending = [root]
     while pending:
         folder = pending.pop()
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                details = entry.stat(follow_symlinks=False)
-                flags = getattr(details, "st_file_attributes", 0)
-                if (stat.S_ISLNK(details.st_mode)
-                        or flags & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
-                    raise AleappError("ALEAPP output contains a link/reparse point")
-                if stat.S_ISDIR(details.st_mode):
-                    pending.append(Path(entry.path))
-                elif stat.S_ISREG(details.st_mode):
-                    total += details.st_size
-                    count += 1
-                    if limit_bytes is not None and total > limit_bytes and not full_count:
-                        return total, count
-                else:
-                    raise AleappError("ALEAPP output contains an unsupported file type")
+        try:
+            folder_details = folder.lstat()
+        except FileNotFoundError:
+            if allow_transient_missing and folder != root:
+                continue  # A listed subdirectory disappeared before descent.
+            raise
+        folder_flags = getattr(folder_details, "st_file_attributes", 0) or 0
+        if (stat.S_ISLNK(folder_details.st_mode)
+                or folder_flags & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+            raise AleappError("ALEAPP output contains a link/reparse point")
+        if not stat.S_ISDIR(folder_details.st_mode):
+            raise AleappError("ALEAPP output directory is not a regular directory")
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        details = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        if allow_transient_missing:
+                            continue  # An enumerated temporary entry vanished.
+                        raise
+                    flags = getattr(details, "st_file_attributes", 0) or 0
+                    if (stat.S_ISLNK(details.st_mode)
+                            or flags & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                        raise AleappError("ALEAPP output contains a link/reparse point")
+                    if stat.S_ISDIR(details.st_mode):
+                        pending.append(Path(entry.path))
+                    elif stat.S_ISREG(details.st_mode):
+                        total += details.st_size
+                        count += 1
+                        if limit_bytes is not None and total > limit_bytes and not full_count:
+                            return total, count
+                    else:
+                        raise AleappError("ALEAPP output contains an unsupported file type")
+        except FileNotFoundError:
+            if allow_transient_missing and folder != root:
+                continue  # A listed subdirectory disappeared before scandir.
+            raise
     return total, count
 
 
@@ -230,6 +265,7 @@ class AleappRunner:
         started = time.monotonic()
         status = "failed"
         reason = None
+        monitor_error_detail = None
         exit_code = None
         output_bytes = 0
         output_files = 0
@@ -238,7 +274,12 @@ class AleappRunner:
 
         def heartbeat(current_status: str, *, full_count: bool = False):
             nonlocal output_bytes, output_files
-            output_bytes, output_files = _scan_output(report, limit_bytes, full_count=full_count)
+            output_bytes, output_files = _scan_output(
+                report,
+                limit_bytes,
+                full_count=full_count,
+                allow_transient_missing=(current_status == "running"),
+            )
             elapsed = round(time.monotonic() - started, 2)
             state = {
                 "status": current_status,
@@ -290,6 +331,9 @@ class AleappRunner:
                     status, reason = "interrupted", "Interrupted by operator"
                 except (OSError, AleappError) as error:
                     status, reason = "monitor_failed", type(error).__name__
+                    monitor_error_detail = (
+                        f"{type(error).__name__}: {error}".replace("\r", " ").replace("\n", " ")[:1000]
+                    )
                 finally:
                     if process is not None:
                         _stop_process_tree(process)
@@ -303,12 +347,18 @@ class AleappRunner:
                 if (shutil.disk_usage(report).free < min_free_mb * 1024 * 1024
                         and status == "completed"):
                     status, reason = "disk_space_low", "Available disk space below safe threshold"
-            except (OSError, AleappError):
+            except (OSError, AleappError) as error:
                 status, reason = "monitor_failed", "Unable to inspect ALEAPP output safely"
+                monitor_error_detail = (
+                    f"{type(error).__name__}: {error}".replace("\r", " ").replace("\n", " ")[:1000]
+                )
             # Ensure progress file records the final status too.
             state = {
                 "status": status,
                 "reason": reason,
+                # Keep the failure path/message available for local diagnosis
+                # while preserving the stable reason code in the manifest.
+                **({"monitor_error_detail": monitor_error_detail} if monitor_error_detail else {}),
                 "elapsed_seconds": round(time.monotonic() - started, 2),
                 "output_mb": round(output_bytes / 1024 / 1024, 2),
                 "output_files": output_files,

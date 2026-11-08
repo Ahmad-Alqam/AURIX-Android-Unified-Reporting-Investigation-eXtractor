@@ -27,6 +27,18 @@ def _event_kind(mapping: Mapping, row: Dict[str, str]) -> str:
     return mapping.event_type
 
 
+# Only a trusted, explicitly named timestamp field may turn media metadata
+# into an index/record-creation event. A "Date Taken" or an unknown timestamp
+# by itself must NOT be treated as user activity or an index insertion.
+MEDIA_METADATA_EVENT_TIMESTAMPS = {
+    "media_indexed": "Date Added",
+    "download_indexed": "Date Added",
+    "chat_media_record_created": "Creation Timestamp",
+    "snap_media_record_created": "Create Time",
+    "snapchat_message_record_created": "Creation Timestamp",
+}
+
+
 def normalize_row(*, case_id: str, run_id: str, source_export: str,
                   source_sha256: str, source_row: int, row: Dict[str, str],
                   mapping: Mapping, parser_version: Optional[str] = None) -> ForensicRecord:
@@ -43,11 +55,22 @@ def normalize_row(*, case_id: str, run_id: str, source_export: str,
     record_id = hashlib.sha256(fingerprint).hexdigest()
 
     # A source path printed by ALEAPP is a hint, NOT a verified Android file.
+    # Preserve records even if their timestamp lacks a trusted semantic meaning;
+    # those rows remain observations rather than timeline events.
+    record_type = mapping.record_type
+    required_field = MEDIA_METADATA_EVENT_TIMESTAMPS.get(mapping.event_type)
+    if required_field is not None and (ts_field != required_field or ts.status != "parsed_utc"):
+        record_type = "observation"
+    # ALEAPP Wire rows can carry the Unix epoch as a sentinel instead of a
+    # meaningful sent timestamp. Preserve the row, do not stage an event.
+    if (source_export.casefold() == "wire messages.tsv" and ts.utc is not None
+            and ts.utc.startswith("1970-01-01T00:00:00")):
+        record_type = "observation"
     attrs = {key: row[key] for key in mapping.attribute_fields if key in row}
     return ForensicRecord(
         schema_version=SCHEMA_VERSION, record_id=record_id,
         case_id=case_id, run_id=run_id, category=mapping.category,
-        event_type=_event_kind(mapping, row), record_type=mapping.record_type,
+        event_type=_event_kind(mapping, row), record_type=record_type,
         mapping=mapping.name, timestamp_raw=ts_value, timestamp_field=ts_field,
         timestamp_utc=ts.utc, timestamp_local=ts.local,
         timestamp_status=ts.status, timestamp_precision=ts.precision,

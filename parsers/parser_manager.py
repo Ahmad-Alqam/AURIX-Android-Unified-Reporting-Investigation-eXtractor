@@ -156,6 +156,7 @@ def normalize_aleapp(*, aleapp_output: Path, manifest_path: Path, output: Path,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     cat_counts, time_counts, mapping_counts = Counter(), Counter(), Counter()
+    record_type_counts = Counter()
     try:
         jsonl_path = staging / "forensic_records.jsonl"
         errors_path = staging / "normalization_errors.jsonl"
@@ -170,6 +171,7 @@ def normalize_aleapp(*, aleapp_output: Path, manifest_path: Path, output: Path,
                 source_rel = source.name
                 input_hash = sha256_file(source)
                 file_seen = file_ok = file_bad = 0
+                file_times, file_record_types = Counter(), Counter()
                 try:
                     for row_index, row, error in iter_tsv_rows(source, max_field_mb):
                         file_seen += 1
@@ -209,6 +211,9 @@ def normalize_aleapp(*, aleapp_output: Path, manifest_path: Path, output: Path,
                         cat_counts[record.category] += 1
                         mapping_counts[record.mapping] += 1
                         time_counts[record.timestamp_status] += 1
+                        record_type_counts[record.record_type] += 1
+                        file_times[record.timestamp_status] += 1
+                        file_record_types[record.record_type] += 1
                 except (OSError, UnicodeError, ValueError, csv.Error) as exc:
                     # Fail the run rather than publish a partial, misleading dataset.
                     raise NormalizationError(f"Cannot completely read {source_rel}: {type(exc).__name__}") from exc
@@ -224,6 +229,8 @@ def normalize_aleapp(*, aleapp_output: Path, manifest_path: Path, output: Path,
                     "rows_seen": file_seen,
                     "normalized": file_ok,
                     "rejected": file_bad,
+                    "timestamp_statuses": dict(sorted(file_times.items())),
+                    "record_types": dict(sorted(file_record_types.items())),
                 })
                 if progress_every and (idx % progress_every == 0 or idx == len(files)):
                     print(f"Normalized {idx}/{len(files)} exports; {summary['records_normalized']:,} rows", flush=True)
@@ -246,6 +253,39 @@ def normalize_aleapp(*, aleapp_output: Path, manifest_path: Path, output: Path,
         summary["by_category"] = dict(sorted(cat_counts.items()))
         summary["by_timestamp_status"] = dict(sorted(time_counts.items()))
         summary["by_mapping"] = dict(sorted(mapping_counts.items()))
+        summary["by_record_type"] = dict(sorted(record_type_counts.items()))
+        # Report classification and timestamp coverage without identifying
+        # person/account names or copying the raw forensic record payloads.
+        quality = {
+            "exports_processed": summary["exports_processed"],
+            "records_normalized": summary["records_normalized"],
+            "records_rejected": summary["rows_rejected"],
+            "unmapped_exports": [
+                {"source_export": row["export"], "rows": row["normalized"]}
+                for row in summary["per_export"] if row["mapping"] == "generic"
+            ],
+            "family_mapped_exports": [
+                {"source_export": row["export"], "rows": row["normalized"]}
+                for row in summary["per_export"] if row["mapping"] == "family"
+            ],
+            "timestamp_status_totals": summary["by_timestamp_status"],
+            "record_type_totals": summary["by_record_type"],
+            "exports_with_uncertain_timezones": [
+                {"source_export": row["export"],
+                 "unknown_timezone_rows": row["timestamp_statuses"].get("unknown_timezone", 0)}
+                for row in summary["per_export"]
+                if row["timestamp_statuses"].get("unknown_timezone", 0) > 0
+            ],
+            "interpretation_warnings": [
+                "An explicit observation mapping identifies an artifact, not an independently verified user action.",
+                "Some ALEAPP timestamp columns lack explicit timezone; AURIX does not assume UTC.",
+                "This report describes processed ALEAPP exports, not all private application data on the phone.",
+                "Missing WhatsApp/Telegram/Instagram message exports cannot be restored by normalization."
+            ],
+        }
+        with (staging / "normalization_quality_report.json").open("w", encoding="utf-8") as f:
+            json.dump(quality, f, indent=2, ensure_ascii=False);f.write("\n")
+        summary["quality_report"] = "normalization_quality_report.json"
         with (staging / "normalization_summary.json").open("w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2, ensure_ascii=False)
             f.write("\n")
