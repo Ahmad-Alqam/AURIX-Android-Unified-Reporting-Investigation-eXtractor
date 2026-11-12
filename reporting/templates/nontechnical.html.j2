@@ -1,0 +1,126 @@
+{% extends 'base.html.j2' %}
+{% import '_macros.html.j2' as m with context %}
+{% set doc_title = 'Investigation Case Brief' %}
+
+{% block cover %}
+{{ m.cover('Evidence in context / Clear-language edition', 'Investigation Case Brief',
+   'A plain-English overview of what AURIX found in this case, which connections warrant review, and what the available evidence does not prove.',
+   'Non-technical · evidence-led', cover_chips) }}
+{% endblock %}
+
+{% block body %}
+{# ================================================================ 1 AT A GLANCE #}
+{% call m.section(1, 'The case at a glance', 'glance', 'Read this first') %}
+{% call m.callout('info', 'Read this first') %}AURIX organizes digital records to help an investigator understand activity and possible connections. <b>A connection is not proof of a crime or a person’s intention.</b> This report makes no finding that anyone did something unlawful.{% endcall %}
+<p class="lede">AURIX reviewed an already-processed Android evidence collection, checked the integrity of its investigation records, and organized information about communication, files, timestamps and other phone activity.</p>
+<div class="kpis">
+  {{ m.kpi(overview.normalized_records, 'Items of recorded evidence') }}
+  {{ m.kpi(overview.relationships, 'Data connections') }}
+  {{ m.kpi(overview.findings, 'Leads to examine', 'k-warn' if overview.findings else '') }}
+  {{ m.kpi(overview.gemini_records, 'AI image records', 'k-ai') }}
+</div>
+{% if verification.sqlite_integrity == 'ok' and verification.original_normalized_sha256_verified %}
+{% call m.callout('ok', 'The source records passed integrity checks') %}AURIX checked the index records, source-file checksums, evidence references and the database itself: nothing was unexpectedly changed. This does not make every interpretation automatically true.{% endcall %}
+{% else %}
+{% call m.callout('warn', 'Integrity checks not confirmed') %}One or more integrity checks did not pass; treat the index with caution until it is re-verified.{% endcall %}
+{% endif %}
+<div>
+{% set warns = attention | selectattr('level', 'equalto', 'warn') | list %}
+{% if attention %}{% call m.callout('warn' if warns else 'info', 'Limits of this collection to keep in mind') %}<ul class="two-col-ul" style="margin-top:.8mm">{% for a in attention %}<li><b>{{ a.title }}.</b> {{ a.text }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+</div>
+{% endcall %}
+
+{# ================================================================ 2 NOTICED #}
+{% call m.section(2, 'What AURIX noticed', 'noticed', (overview.findings ~ ' leads')) %}
+<p class="lede" style="font-size:9.6pt">AURIX found {{ overview.relationships | num }} technical relationships and promoted {{ overview.findings | num }} of them as review leads. They are based on repeated file identifiers, matching links or paths found in the records.</p>
+{% for t in lead_counts %}
+{% set groups = finding_groups | selectattr('kind', 'equalto', t.kind) | list %}
+<div class="brief-card {{ 'ai' if t.kind == 'ai_media_indicator' }}">
+  <div class="big">{{ t.findings }}</div>
+  <div>
+    <h3>{{ kind_label(t.kind, plain=True) }}</h3>
+    {% if t.kind == 'communication_media_link' %}<p>A message record and file or download records contain the same web link. This can help investigators retrace events, but it does not show who downloaded a file or why.</p>
+    {% elif t.kind == 'cross_app_link' %}<p>Records from different applications contain the same link. This suggests a technical connection, not proof that either application caused an action.</p>
+    {% elif t.kind == 'ai_media_indicator' %}<p>An AI model suggested a visual category in these images. The labels are <b>unverified</b> and may describe a drawing, screenshot or toy rather than a real object.</p>
+    {% else %}<p>A rule flagged these records for closer examination. A flagged item is not automatically suspicious.</p>{% endif %}
+    <div class="tags">
+    {% if t.kind == 'ai_media_indicator' %}
+      {% for label, items in ai_indicators | groupby('label') %}{{ m.badge('ai', (label | capitalize) ~ ' × ' ~ (items | sum(attribute='images'))) }}{% endfor %}
+      {% set real = ai_indicators | selectattr('presence', 'equalto', 'real_object_in_scene') | sum(attribute='images') %}
+      {% set draw = ai_indicators | selectattr('presence', 'equalto', 'depiction_only') | sum(attribute='images') %}
+      {% if real %}{{ m.badge('muted', real ~ ' as real object') }}{% endif %}{% if draw %}{{ m.badge('muted', draw ~ ' depiction only') }}{% endif %}
+    {% else %}
+      {% for g in groups[:3] %}{{ m.badge('info', g.title) }}{% endfor %}{% if groups | length > 3 %}{{ m.badge('muted', '+' ~ (groups | length - 3) ~ ' more') }}{% endif %}
+    {% endif %}
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% if not lead_counts %}<p class="muted">No review leads were promoted.</p>{% endif %}
+<p class="sub">{% if findings_omitted %}The display groups {{ findings_shown | num }} of {{ overview.findings | num }} indexed leads; the remaining {{ findings_omitted | num }} are still preserved in the CSV annex. {% endif %}All {{ overview.findings | num }} leads, with full identifiers, are in AURIX_All_Finding_References.csv. The technical report describes the leads selected for display.</p>
+{% endcall %}
+
+{# ================================================================ 3 TIMELINE #}
+{% call m.section(3, 'What does the timeline tell us?', 'timeline') %}
+<p class="lede" style="font-size:9.6pt">AURIX collected <b>{{ timeline_audit.original_timeline_records | num }}</b> original timeline observations and highlighted <b>{{ timeline_audit.highlights_timeline_observations | num }}</b> for review. Routine background events remain in the full records.{% if time_span.earliest %} Indexed UTC time fields range from <b>{{ time_span.earliest[:10] }}</b> to <b>{{ time_span.latest[:10] }}</b>; this range includes metadata and is not a claim of continuous user activity.{% endif %}</p>
+{% if activity.bars %}
+<div class="fig"><div class="fig-t">Investigator-view indexed events by month (UTC)</div>
+{{ columns(activity.bars, width=673, height=104, earlier=activity.earlier, label_fn=human_month, title='Indexed investigator-view observations per month') }}</div>
+{% endif %}
+{% set linked = chronology.rows | selectattr('basis', 'equalto', 'linked') | list %}
+{% if linked %}
+<h2>Moments connected to the leads</h2>
+<table class="tbl"><thead><tr><th style="width:21%">When (UTC)</th><th style="width:26%">Where</th><th>What the record shows</th></tr></thead><tbody>
+{% for e in linked[:6] %}{% set d = utc_parts(e.timestamp_utc) %}
+<tr><td><span class="cell-t">{{ d[0] }}</span><span class="cell-s">{{ d[1] }}</span></td><td><b>{{ e.application }}</b></td><td>{{ e.event_type | pretty | capitalize }}</td></tr>
+{% endfor %}
+</tbody></table>
+<p class="sub">Message and file contents are deliberately left out of this edition; they are in the Technical Forensic Dossier. Events with a missing or ambiguous timezone are never placed at an assumed UTC time.</p>
+{% endif %}
+{% endcall %}
+
+{# ================================================================ 4 AI #}
+{% call m.section(4, 'What did AI contribute?', 'ai', '', 'keep') %}
+<p class="lede" style="font-size:9.6pt">AURIX indexed <b>{{ overview.gemini_records | num }}</b> image-analysis records. The model reported scenes or objects in some images; those are suggestions for reviewing the actual files, not verified identifications.</p>
+{% if image.candidates and image.processed is not none %}
+<div class="fig keep"><div class="fig-t">Image-review coverage</div>
+{{ meter(image.processed, image.candidates, width=673, height=10, title='Image review coverage') }}
+<figcaption><b>{{ image.processed | num }}</b> of <b>{{ image.candidates | num }}</b> candidate images processed ({{ image.coverage_pct }}%) · stage status {{ m.state(image.status) }}</figcaption></div>
+{% if image.coverage_pct is not none and image.coverage_pct < 100 %}{% call m.callout('warn', 'Unprocessed images are not cleared') %}Images that were not processed must not be treated as cleared or harmless.{% endcall %}{% endif %}
+{% endif %}
+{% endcall %}
+
+{# ================================================================ 5 CONCLUDE #}
+{% call m.section(5, 'What we can and cannot conclude', 'conclude', '', 'keep') %}
+{% set collection_warns = attention | selectattr('level','equalto','warn') | list %}
+{% if collection_warns %}
+{% call m.callout('warn', 'Important collection and analysis limitations') %}
+{% for a in collection_warns %}<b>{{ a.title }}:</b> {{ a.text }} {% endfor %}
+The verified report package does not imply a complete phone acquisition.
+{% endcall %}
+{% endif %}
+<div class="grid2 cmp">
+  <div class="panel yes"><h3>Supported by the records</h3><p class="sub" style="margin:0">Indexed records, timestamps where reliable, preserved source references, some exact identifier matches, and AI-generated observations that can guide further review.</p></div>
+  <div class="panel no"><h3>Not established here</h3><p class="sub" style="margin:0">Who authored a cached message, who downloaded a file, why someone acted, whether a plan existed, whether an image shows a real-world weapon, or whether a stated deletion actually occurred.</p></div>
+</div>
+<div style="margin-top:3mm">{% call m.callout('warn', 'No automatic accusation') %}AURIX does not conclude that people coordinated harmful activity simply because images were shared. Investigators must examine conversation context, independent provenance and alternative explanations.{% endcall %}</div>
+{% endcall %}
+
+{# ================================================================ 6 NEXT STEPS #}
+{% call m.section(6, 'Suggested responsible next steps', 'steps', '', 'keep') %}
+<ol class="steps">
+  <li>Inspect the original records behind any lead that affects a decision.</li>
+  <li>Compare individual message links to specific file-download metadata.</li>
+  <li>Review the actual images, not only their AI labels or filenames.</li>
+  <li>Verify timestamps, account context and alternative explanations.</li>
+  <li>Keep the full technical report and case index for audit purposes.</li>
+</ol>
+{% endcall %}
+
+{# ================================================================ 7 ASSURANCE #}
+{% call m.section(7, 'Assurance and scope', 'assurance', '', 'keep') %}
+<p class="sub" style="margin:0">The existing AURIX investigation index passed its verification checks ({{ verification.sqlite_integrity }}; {{ verification.missing_entity_refs + verification.missing_relationship_refs + verification.missing_finding_refs }} broken entity, finding or relationship references). This plain-language brief omits most raw technical identifiers and is intended to be read together with the accompanying Technical Forensic Dossier. It is not a standalone evidentiary determination.</p>
+<div class="sign"><div><b>Prepared by</b>AURIX Reporting {{ report_version }} · {{ generated_utc }}</div><div><b>Reviewed by (name · role · date)</b>Examiner sign-off</div></div>
+<p class="fineprint">AURIX · {{ case_id }} · {{ run_id }} · Restricted case material. Full hashes, evidence identifiers, limitations and timeline records are in the Technical Dossier and CSV annexes.</p>
+{% endcall %}
+{% endblock %}

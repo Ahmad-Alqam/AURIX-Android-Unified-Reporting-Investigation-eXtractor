@@ -1,0 +1,57 @@
+{# Shared building blocks for both AURIX report editions. Autoescape is ON: never use |safe on evidence. #}
+
+{% macro badge(kind, text) -%}<span class="badge b-{{ kind }}">{{ text }}</span>{%- endmacro %}
+
+{# maps an index/manifest status string to a coloured badge #}
+{% macro state(value) -%}
+{%- set v = (value | string).lower() -%}
+{%- if v in ['ok','pass','passed','verified','complete','completed','unchanged','intact','yes'] -%}{{ badge('ok', value | string | upper if v in ['pass','passed'] else value | pretty) }}
+{%- elif v in ['not specified','not recorded','not applicable','unknown'] -%}{{ badge('muted', value | pretty) }}
+{%- elif v in ['failed','fail','error','mismatch'] -%}{{ badge('bad', value | pretty) }}
+{%- else -%}{{ badge('warn', value | pretty) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro kpi(value, label, cls='') -%}
+<div class="kpi {{ cls }}"><b>{{ value | num }}</b><span>{{ label }}</span></div>
+{%- endmacro %}
+
+{% macro section(n, title, anchor, note='', cls='') -%}
+<section class="sec {{ cls }}" id="{{ anchor }}"><h1><span class="n">{{ '%02d' | format(n) }}</span>{{ title }}{% if note %}<small>{{ note }}</small>{% endif %}</h1>
+{{ caller() }}
+</section>
+{%- endmacro %}
+
+{% macro callout(level, title='') -%}
+<div class="callout {{ level }}"><div>{% if title %}<b class="t">{{ title }}</b>{% endif %}{{ caller() }}</div></div>
+{%- endmacro %}
+
+{# Cover page. Uses case/run/generated_utc from the render context. #}
+{% macro cover(eyebrow, title, deck, doc_label, chips) -%}
+<div class="cover">
+  <div class="band"><span>Android Forensic Tool</span><em>{{ doc_label }}</em></div>
+  <img class="logo" src="{{ logo_data_uri }}" alt="AURIX Android Forensic Tool logo">
+  <div class="id-block">
+    <div class="eyebrow">{{ eyebrow }}</div>
+    <h1>{{ title }}</h1>
+    <p class="deck">{{ deck }}</p>
+    <div class="rule"></div>
+    <div class="meta">
+      <div><small>Case</small><b>{{ case_id }}</b></div>
+      <div><small>Run</small><b>{{ run_id }}</b></div>
+      <div><small>Prepared</small><b>{{ generated_utc }}</b></div>
+    </div>
+    <div class="status">
+      {% for c in chips %}<span class="chip {{ c[0] }}"><i></i>{{ c[1] }}&nbsp;<b>{{ c[2] }}</b></span>{% endfor %}
+    </div>
+  </div>
+  <div class="foot">
+    <h4>Document control · Android Unified Reporting &amp; Investigation eXtractor</h4>
+    <table class="ctl">
+      <tr><td><span>Evidence basis:</span> Existing investigation index (read-only)</td><td><span>Report edition:</span> {{ report_version }}</td></tr>
+      <tr><td><span>Preparation:</span> Offline, no cloud transmission</td><td><span>Distribution:</span> Authorized case personnel only</td></tr>
+      <tr><td><span>Scope:</span> Indexed records and derived analysis</td><td><span>Limitations:</span> Refer to report body</td></tr>
+    </table>
+  </div>
+  <div class="classif">Restricted · Authorized case personnel only</div>
+</div>
+{%- endmacro %}

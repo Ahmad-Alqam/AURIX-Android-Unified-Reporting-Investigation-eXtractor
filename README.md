@@ -1,143 +1,141 @@
 # AURIX — Android Unified Reporting & Investigation eXtractor
 
-**AURIX** is a Python-based Android digital forensics capstone project. It helps investigators collect or import authorized Android data, process artifacts, preserve integrity information, and review a chronological timeline.
+**AURIX** is a Python-based Android forensic investigation tool. It collects accessible evidence from an authorized rooted phone or imports an existing Android extraction, processes records with ALEAPP, builds a timeline, analyzes images, correlates artifacts, and generates two forensic reports.
 
-AURIX is **under development**. It is not a complete physical-imaging tool or a certified forensic suite.
+**Status:** Under development. AURIX performs selective collection, not a complete physical image, and is not a certified forensic suite.
 
-## Features and progress
+## Features
 
 | Component | Status |
 | --- | --- |
-| Import existing Android filesystem extractions | Implemented and tested |
-| Selective acquisition from a rooted phone over USB/ADB | Implemented; real-device end-to-end testing pending |
-| USB authorization and root access checks | Implemented; collection stops if UID `0` is unavailable |
-| Candidate artifact discovery and SHA-256 integrity checks | Implemented and tested |
-| ALEAPP v2026.4.3 integration | Implemented and tested on an imported dataset |
-| Artifact normalization to JSONL and SQLite | Implemented and tested |
-| Strict raw forensic timeline | Implemented and verified |
-| Automatic ALEAPP → normalization → timeline workflow | Implemented and tested on an imported dataset |
-| Reprocess existing ALEAPP results without rerunning acquisition | Implemented and tested |
-| Graphical user interface (GUI) | **Planned** |
-| AI image analysis, OCR, and evidence correlation | **Planned** |
-| AI-assisted investigative timeline and unified forensic reports | **Planned** |
+| Rooted Android USB/ADB acquisition and existing-extraction import | Implemented; collection is selective |
+| Candidate SHA-256 baseline and source-integrity checks | Implemented |
+| Pinned ALEAPP v2026.4.3 integration | Implemented |
+| Normalization to JSONL and SQLite | Implemented |
+| Strict raw timeline and source-linked investigation index | Implemented |
+| Deterministic correlations, discovery rules and investigation search | Implemented |
+| Gemini cloud image analysis and resumable results gallery | Implemented; subject to API permissions and quota |
+| Optional Gemini contextual investigation | Implemented; explicit cloud-upload authorization required |
+| Automatic Claude-style technical and non-technical reporting v2.1 | Implemented and tested |
+| Graphical user interface | Planned; currently command-line only |
 
-## Processing workflow
+## Requirements and installation
 
-```text
-Rooted Android phone (USB/ADB)   OR   Existing Android extraction
-                \                       /
-                 Acquisition / Import
-                         |
-              Candidate SHA-256 baseline
-                         |
-                  ALEAPP v2026.4.3
-                         |
-             Candidate integrity recheck
-                         |
-                Artifact normalization
-                         |
-                 Raw event timeline
-                         |
-                   Case outputs
-```
+- **Windows 10/11** and **Python 3.11+**.
+- **Microsoft Edge or Chrome** installed for PDF generation. Neither WeasyPrint nor MSYS2 is required.
+- Internet access on first use to retrieve the verified, pinned ALEAPP release. Internet access and API authorization are also required for Gemini.
+- For USB acquisition: an **authorized, USB-debugging-enabled rooted Android phone** and the bundled `adb/ADBTOOL/adb.exe`. AURIX checks for UID `0`; it does not root the phone.
+- Adequate free disk space for extraction and reports. **FFmpeg is optional** for video-keyframe extraction and is not installed by pip.
 
-**Important:** The raw timeline records eligible events in chronological order. It does **not** infer relationships, suspicious activity, or conclusions. Those capabilities belong to the planned analysis phase.
-
-## Requirements
-
-- Windows 10/11 and Python 3.11 or later.
-- Enough disk space for case outputs; full ALEAPP analysis has no output-size or time limit by default (a free-space safety check remains enabled).
-- Internet access on first use to download the verified, pinned ALEAPP release.
-- For USB acquisition: a connected, USB-debugging-enabled **rooted** Android phone, an authorized examiner, and ADB (`adb/ADBTOOL/adb.exe`).
-
-AURIX checks root access through ADB or `su` and requires UID `0` before collection. It **does not root the device** or target emulators. The latest root-status patch also prints the verified result and access method in the console.
-
-ALEAPP is developed separately: [ALEAPP on GitHub](https://github.com/abrignoni/ALEAPP).
-
-## Quick start
-
-Open PowerShell in the repository root:
+All Python packages are in **one** `requirements.txt` (Pillow, python-dotenv, Jinja2 and pillow-heif). From PowerShell in the repository root:
 
 ```powershell
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python main.py
 ```
 
-The launcher provides four options:
+Gemini features use a local **`.env`** file in the repository root. Set your own API key and authorizations before using cloud analysis:
+
+```dotenv
+GEMINI_API_KEY=your_api_key_here
+AURIX_CLOUD_ENABLED=true
+AURIX_CLOUD_UPLOAD_AUTHORIZED=true
+AURIX_FREE_TIER_CONFIRMED=true
+```
+
+Never commit or share `.env`. Cloud upload must also be explicitly authorized through the corresponding investigation command where required. An interrupted or quota-limited image analysis can leave partial saved results.
+
+## Processing workflow
 
 ```text
-1. Collect from a connected Android phone
-2. Analyze an existing Android extraction
-3. Reprocess an existing AURIX case (no ALEAPP rerun)
+Rooted Android phone (USB/ADB) OR existing Android extraction
+                          |
+              Acquisition / import + SHA-256 baseline
+                          |
+                  ALEAPP artifact parsing
+                          |
+             Source-integrity and parser checks
+                          |
+             Normalization + strict raw timeline
+                          |
+               Gemini image analysis (resumable)
+                          |
+             Investigation index + correlations
+                          |
+              Automatic dual forensic reporting
+```
+
+The raw timeline records eligible observations and **does not itself establish criminal activity**. AI image classifications and inferred relationships remain investigative leads requiring source review.
+
+## Launch AURIX
+
+```powershell
+python main.py
+```
+
+The main menu contains **four options**:
+
+```text
+1. Acquire from Android Device
+2. Analyze Existing Extraction
+3. Open / Resume Existing Case
 4. Exit
 ```
 
-- **Option 1:** Confirm authorization, select an output directory, and acquire selected artifacts from an authorized rooted USB phone. AURIX refuses collection when device/root validation fails.
-- **Option 2:** Select an extracted Android data directory, choose full ALEAPP analysis or limited triage, and select an output directory. Answer **yes** to the `/data` question only when the selected directory itself represents Android's `/data`.
-- **Option 3:** Select an existing `run-*` directory to rebuild normalized records and the raw timeline without rerunning ALEAPP. Previous results are preserved.
+- **1:** Collect accessible data from an authorized rooted USB phone, then process it.
+- **2:** Import an existing extraction and run full ALEAPP analysis. Select Android `/data` scope only when applicable.
+- **3:** Open a saved `run-*` case for investigation, saved Gemini gallery, resume, or maintenance. **Reporting does not require a menu choice.**
 
-Keep your case output directory **outside the Git repository** (for example, `D:\Desktop\AURIX_Workspace`).
+Keep case outputs **outside the Git repository**, for example `D:\Desktop\AURIX_Workspace`.
 
-### Optional command-line examples
+## Automatic reporting v2.1
 
-Full analysis of an extracted Android `/data` directory:
+After a successful investigation index build, AURIX automatically generates:
 
-```powershell
-python -m acquisition import `
-  --source "D:\Downloads\android_13_data\data" `
-  --workspace "D:\Desktop\AURIX_Workspace" `
-  --case-id CASE-001 `
-  --scope android_data_directory `
-  --with-aleapp `
-  --aleapp-input-mode full
+- **Technical Forensic Dossier** — findings, exact correlations, timeline/metadata timestamp audit, source references, integrity limitations and up to six locally hash-verified image exhibits.
+- **Investigation Case Brief** — plain-language summary, key leads, uncertainty and collection limitations.
+- **Annexes** — complete highlights, relationships, finding references (CSV), report JSON and a SHA-256 report manifest.
+
+Reports are saved **inside the same case run** alongside ALEAPP, image, timeline and investigation outputs:
+
+```text
+<workspace>/<case-id>/run-<id>/
+  manifest.json
+  aleapp-report/
+  normalized/
+  timeline/
+  image-auto-gemini/
+  investigation/
+  reporting/
+    report-<timestamp>-<id>/
+      AURIX_Technical_Forensic_Dossier.pdf
+      AURIX_Investigation_Case_Brief.pdf
+      AURIX_Technical_Forensic_Dossier.html
+      AURIX_Investigation_Case_Brief.html
+      AURIX_All_Highlights.csv
+      AURIX_All_Relationships.csv
+      AURIX_All_Finding_References.csv
+      AURIX_Report_Manifest.json
 ```
 
-Reprocess and verify an existing case:
+Reporting also regenerates after a successful Gemini resume/reindex or investigation index rebuild. A reporting failure does **not** erase acquired evidence or invalidate a completed investigation index. Existing reports are preserved in separate timestamped folders.
+
+To regenerate and verify reports for an existing case **without rerunning acquisition or ALEAPP**:
 
 ```powershell
 $run = "D:\Desktop\AURIX_Workspace\CASE-001\run-<run-id>"
-python -m acquisition reprocess --run-dir "$run"
-python -m timeline verify --input "$run\timeline"
+$result = python -X utf8 -m reporting generate --run-dir "$run" --format both | ConvertFrom-Json
+python -X utf8 -m reporting verify --report-dir "$($result.output_directory)"
 ```
 
-The verification command checks the original `timeline/` output. Reprocessed timelines use a separate `timeline-reprocess-*` folder. Replace `<run-id>` with the actual run directory name.
+A verified report manifest confirms the **generated report files** have not changed; it does not guarantee that acquisition or Gemini analysis covered all possible evidence. The report explicitly discloses incomplete collection, unavailable sources, unknown timestamps and AI-coverage limitations. Timestamp extremes (such as 1970 metadata placeholders and future calendar dates) are preserved and audited, not silently removed.
 
-## Case outputs
+## Validation and limitations
 
-Each run is stored under `<workspace>/<case-id>/run-<id>/` and can contain:
+- Latest reported Windows regression run (November 12, 2026): **326 tests, 0 failures/errors, 5 skipped**.
+- The Claude-style v2.1 case-report ZIP was generated, visually inspected and its report-file hashes verified; this does not independently rehash the original phone.
+- Rooted-phone collection is selective, the hashed candidate inventory is not a full physical image, and ALEAPP may parse only a subset of application artifacts.
+- Application messages may not be recoverable even when visible on the phone. Exact identifiers can establish file/record relationships but not intent. Gemini findings are **unverified interpretations**, not proof of possession or wrongdoing.
 
-| Output | Purpose |
-| --- | --- |
-| `manifest.json` | Candidate acquisition and hash inventory |
-| `aleapp-report/` | ALEAPP-generated analysis and exports |
-| `normalized/` | Structured forensic records (`.jsonl`) and SQLite index (`.db`) |
-| `timeline/` | Eligible chronological events and integrity metadata |
-| `postprocessing_status.json` | Automatic normalization/timeline execution status |
-
-Outputs depend on the steps successfully completed. Original imported evidence is not copied in the hash-only baseline mode. Keep forensic case files private and out of GitHub.
-
-## Test results
-
-A full **imported Android 13 dataset** workflow completed with:
-
-- **18,036** candidate files in the SHA-256 baseline; **0** changed or unavailable after analysis.
-- **346** ALEAPP TSV exports and **486,648** normalized records; **0** rejected rows.
-- **1,345** raw timeline entries; timeline SHA-256 and SQLite verification passed.
-- **83** automated tests run on Windows: **82 passed, 1 skipped** (symlink creation unavailable).
-
-These counts are **not** evidence completeness guarantees. Some ALEAPP parsers may fail individually, and candidate hashes do not cover every file read by full-input ALEAPP. Physical rooted-phone end-to-end validation remains pending.
-
-## Development roadmap
-
-1. **Validate USB acquisition:** Test connection, root checks, selective collection, and the entire pipeline on an authorized physical rooted phone.
-2. **Expand artifact support:** Improve mappings, provenance, parser diagnostics, and artifact coverage.
-3. **Build a GUI:** Add case creation, source/device selection, acquisition progress, artifact browsing, raw timeline filtering, and safe report export. The current interface is command-line only.
-4. **Add AI-assisted analysis:** Analyze images (including OCR where appropriate), identify potential evidence, and correlate artifacts with explainable references to source records.
-5. **Create investigative views and reports:** Develop an AI-assisted investigative timeline separate from the raw timeline, plus consolidated forensic report generation.
-6. **Validate the complete application:** Security, integrity, usability, and end-to-end testing across supported data sources.
-
-## Forensic limitations
-
-Use AURIX only with proper authorization. USB acquisition is **selective**, not a full physical image. A SHA-256 baseline of discovered candidates is not an atomic snapshot or a hash of the entire ALEAPP input. A successful ALEAPP process does not mean every parser succeeded. Normalized records may have unknown classifications or timestamps, and timeline proximity must never be treated as proof of a relationship.
-
-**AURIX's goal:** Provide a traceable, modular workflow from Android acquisition to evidence review while keeping observed facts separate from future AI-assisted interpretation.
+Keep all case evidence and generated reports private, and use AURIX only with appropriate authorization.

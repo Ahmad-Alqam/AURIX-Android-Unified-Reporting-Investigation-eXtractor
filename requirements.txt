@@ -1,0 +1,14 @@
+# AURIX — single Python dependency file (Windows / Python 3.11+)
+# Gemini image analysis and investigative AI
+Pillow>=11,<13
+python-dotenv>=1.0,<2
+
+# Technical and non-technical HTML/PDF reporting
+Jinja2>=3.1,<4
+
+# HEIC/HEIF/AVIF image support (optional at runtime, installed for all teammates)
+pillow-heif>=0.20,<2
+
+# ALEAPP is installed by AURIX's pinned release manager, not pip.
+# PDF export requires an installed Microsoft Edge or Chrome browser.
+# FFmpeg is a separate optional executable for video keyframes (not a pip package).
