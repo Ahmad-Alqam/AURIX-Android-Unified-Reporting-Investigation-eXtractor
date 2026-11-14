@@ -115,7 +115,7 @@ class TestIntegration(unittest.TestCase):
         )
 
     def test_launcher_reprocess_does_not_launch_acquisition(self):
-        with patch('builtins.input', side_effect=['3', str(self.run)]), patch.object(launcher.cli, 'main') as called:
+        with patch('builtins.input', side_effect=['3', str(self.run), '4', '2', 'REPROCESS', '0', '0']), patch.object(launcher.cli, 'main') as called:
             launcher.main()
         self.assertEqual(called.call_args.args[0], ['reprocess', '--run-dir', str(self.run)])
 

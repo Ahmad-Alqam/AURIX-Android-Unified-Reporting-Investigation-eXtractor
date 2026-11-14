@@ -1,0 +1,59 @@
+/* AURIX PDF edition - intentionally uses conservative CSS supported by xhtml2pdf.
+   The browser/GUI edition continues to use aurix_report.css unchanged.
+   Keep source-linked evidence, section numbering, and uncertainty language intact. */
+@page {
+    size: a4 portrait;
+    margin: 48pt 43pt 52pt 43pt;
+    @frame aurix_footer {
+        -pdf-frame-content: aurix_pdf_footer;
+        left: 43pt;
+        top: 808pt;
+        width: 510pt;
+        height: 20pt;
+    }
+}
+body { font-family: AURIXUnicode, Helvetica, sans-serif; font-size: 9pt; line-height: 1.45; color: #122f3d; background-color: #ffffff; }
+.wrap { background-color: #ffffff; }
+.cover { color: #0a3041; border-top: 9pt solid #008c99; border-bottom: 2pt solid #0b4859; padding: 45pt 22pt 30pt 22pt; }
+.cover h1 { color: #0a3041; font-size: 31pt; line-height: 1.13; margin-top: 50pt; margin-bottom: 18pt; }
+.cover p, .cover b, .cover .deck, .cover .cover-meta { color: #284f5e; }
+.cover .eyebrow { color: #007d89; font-size: 10pt; font-weight: bold; }
+.brand-title { color: #0a3041; font-size: 27pt; font-weight: bold; letter-spacing: 3pt; }
+.brand-sub { color: #286574; font-size: 8pt; }
+.emblem { color: #007d89; font-size: 22pt; font-weight: bold; }
+.cover-body { padding-top: 72pt; }
+.cover-meta { margin-top: 28pt; font-size: 9pt; }
+.document-kind { color: #007d89; font-weight: bold; font-size: 9pt; }
+.headerline { font-size: 9pt; color: #376474; border-bottom: 2pt solid #0d4052; padding-bottom: 8pt; margin-bottom: 14pt; }
+h2 { font-size: 16pt; color: #0a3041; margin-top: 20pt; margin-bottom: 8pt; page-break-after: avoid; }
+h3 { font-size: 11pt; color: #0c4f60; margin-top: 12pt; margin-bottom: 6pt; page-break-after: avoid; }
+p { margin-top: 5pt; margin-bottom: 9pt; }
+small, .micro, .footnote, .detail { font-size: 7.4pt; color: #526f7b; }
+.section-num { color: #007d89; font-size: 10pt; font-weight: bold; }
+.metrics { margin-top: 11pt; margin-bottom: 14pt; }
+.metric { padding: 8pt; border: 0.6pt solid #d5e7e8; background-color: #f1f9fa; margin-bottom: 5pt; }
+.metric .number { color: #075668; font-size: 15pt; font-weight: bold; }
+.metric .label { color: #385968; font-size: 8pt; }
+.notice { padding: 9pt; background-color: #ecfafa; border-left: 3pt solid #0aa6ae; margin-top: 10pt; margin-bottom: 13pt; }
+.notice.warn { background-color: #fff7e7; border-left-color: #ad7420; }
+.notice-title { font-size: 8pt; font-weight: bold; color: #0c6974; }
+.story-box, .evidence-card { padding: 8pt; border: 0.5pt solid #cddfe4; background-color: #f7fbfc; margin-bottom: 9pt; page-break-inside: avoid; }
+.evidence-card { border-left: 3pt solid #08a7b2; }
+.story-box h3, .evidence-card h3 { margin-top: 0; }
+.chip { background-color: #e4f6f7; color: #076574; font-weight: bold; font-size: 8pt; }
+.chip.warn { background-color: #fff0d5; color: #875612; }
+.chip.gray { background-color: #f0f5f6; color: #536572; }
+table { -pdf-keep-in-frame-mode: shrink; width: 100%; margin-top: 7pt; margin-bottom: 11pt; font-size: 7.5pt; }
+th { background-color: #0c3344; color: #ffffff; font-weight: bold; padding: 5pt 6pt; text-align: left; }
+td { border-bottom: 0.4pt solid #d3e2e6; padding: 5pt 6pt; vertical-align: top; }
+tr { page-break-inside: avoid; }
+.mono, .hash, code { font-family: AURIXUnicode, Helvetica, sans-serif; font-size: 7pt; color: #304a5d; }
+.app-row, .checkline, .time-item { border-bottom: 0.4pt solid #d9e7e8; padding-top: 4pt; padding-bottom: 4pt; }
+.app-row b, .checkline b { color: #0e6975; }
+.bar { height: 4pt; background-color: #d5eaed; }
+.bar span { height: 4pt; background-color: #00838d; }
+.time { color: #17717d; font-size: 8pt; font-weight: bold; }
+.event { font-weight: bold; }
+.label { color: #007d89; font-weight: bold; }
+.report-footer { border-top: 2pt solid #0b4552; padding-top: 11pt; margin-top: 20pt; font-size: 8pt; color: #58717d; }
+#aurix_pdf_footer { color: #466b78; font-size: 7pt; border-top: 0.4pt solid #b3d4da; padding-top: 2pt; }

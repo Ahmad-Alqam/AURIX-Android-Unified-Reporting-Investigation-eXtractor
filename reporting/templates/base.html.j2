@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ doc_title }} · {{ case_id }} · {{ run_id }}</title>
+<style>{{ css | safe }}</style></head>
+<body>
+{% block cover %}{% endblock %}
+<table class="shell"><thead><tr><td>
+<div class="run"><img src="{{ logo_small_uri }}" alt="AURIX"><b>AURIX</b><span class="doc">{{ doc_title }}</span><span class="case">{{ case_id }} · {{ run_id }}</span></div>
+</td></tr></thead><tbody><tr><td>
+{% block body %}{% endblock %}
+</td></tr></tbody></table>
+</body></html>

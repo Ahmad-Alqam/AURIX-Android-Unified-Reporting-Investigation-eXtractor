@@ -259,7 +259,7 @@ def load_configuration(project_root: Path) -> dict:
     try:
         from dotenv import load_dotenv
     except ImportError as exc:
-        raise GeminiValidationError("Install dependencies: py -3.14 -m pip install -r requirements-gemini.txt") from exc
+        raise GeminiValidationError("Install dependencies: python -m pip install -r requirements.txt") from exc
     load_dotenv(project_root / ".env", override=False)
 
     def boolean(name: str) -> bool:
