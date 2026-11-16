@@ -82,8 +82,17 @@ def verify_candidate_baselines(manifest_path: Path, *, source: Path | None = Non
                 result["error_paths"].append(relative)
         else:
             result["matched"] += 1
-    if result["changed_or_unavailable"] or result["uncovered_candidate_records"]:
-        result["status"] = "partial_or_changed"
+    # An uncollected/excluded candidate cannot fail a hash comparison: it has
+    # no acquired bytes to compare. Never report a changed source when only
+    # acquisition *coverage* was partial. Preserve the actual mismatch count.
+    if result["changed_or_unavailable"]:
+        result["status"] = "changed_or_unavailable"
+    elif result["uncovered_candidate_records"]:
+        result["status"] = "verified_partial_coverage"
+    result["collected_hashes_verified"] = (
+        result["checked"] > 0 and result["changed_or_unavailable"] == 0
+    )
+    result["full_candidate_coverage"] = result["uncovered_candidate_records"] == 0
     manifest["post_analysis_integrity"] = result
     if result["changed_or_unavailable"]:
         manifest.setdefault("warnings", []).append(

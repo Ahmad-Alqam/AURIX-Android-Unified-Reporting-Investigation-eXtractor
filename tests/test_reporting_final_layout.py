@@ -21,14 +21,17 @@ class FinalReportLayoutTests(unittest.TestCase):
 
     def test_brief_is_plain_language_and_does_not_repeat_lead_types(self):
         html = self._html('AURIX_Investigation_Case_Brief.html')
-        for phrase in ('What we can and cannot conclude', 'Suggested responsible next steps',
-                       'Assurance and scope', 'standalone evidentiary determination',
-                       'A plain-English overview', 'Message and file contents are deliberately left out'):
+        for phrase in ('What the recovered messages say', 'Documented evidence connections',
+                       'Assessment of the recorded sequence', 'Conclusions supported by the records',
+                       'Limits of interpretation'):
             self.assertIn(phrase, html)
+        for unwanted in ('A plain-English overview', 'Clear-language edition',
+                         'Possible storyline', 'confirmed plot'):
+            self.assertNotIn(unwanted, html)
         # one card per lead kind: each plain-language kind title appears at most once
         for title in ('Messages and stored files that share a link',
                       'The same link appears in different applications',
-                      'Images an AI model flagged for closer inspection'):
+                      'Visual media selected for review'):
             self.assertLessEqual(html.count('<h3>' + title + '</h3>'), 1)
         # raw snake_case rule/type identifiers are not shown to non-technical readers
         for raw in ('communication_media_link', 'cross_app_link', 'ai_media_indicator'):
@@ -41,10 +44,10 @@ class FinalReportLayoutTests(unittest.TestCase):
         self.assertEqual(order, sorted(order), 'sections must run conclusions-first')
         for phrase in ('Grouped relationships', 'AURIX_All_Relationships.csv', 'AURIX_All_Finding_References.csv',
                        'Lead evidence register', 'Selected chronology', 'Examination process and evidence hierarchy',
-                       'Technical edition'):
+                       'Technical report'):
             self.assertIn(phrase, html)
-        # every finding id remains printed in full in the appendix
-        self.assertIn('class="fullid"', html)
+        # full IDs live in the complete annex; the dossier provides a compact cross-reference.
+        self.assertIn('complete, untruncated finding IDs', html)
         self.assertIn('AURIX_All', (TEMPLATES / 'technical.html.j2').read_text(encoding='utf-8'))
 
     def test_stylesheet_carries_the_print_contract(self):

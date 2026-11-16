@@ -28,7 +28,7 @@
 {# Cover page. Uses case/run/generated_utc from the render context. #}
 {% macro cover(eyebrow, title, deck, doc_label, chips) -%}
 <div class="cover">
-  <div class="band"><span>Android Forensic Tool</span><em>{{ doc_label }}</em></div>
+  <div class="band"><span>AURIX · Digital Forensics</span><em>{{ doc_label }}</em></div>
   <img class="logo" src="{{ logo_data_uri }}" alt="AURIX Android Forensic Tool logo">
   <div class="id-block">
     <div class="eyebrow">{{ eyebrow }}</div>
@@ -47,7 +47,7 @@
   <div class="foot">
     <h4>Document control · Android Unified Reporting &amp; Investigation eXtractor</h4>
     <table class="ctl">
-      <tr><td><span>Evidence basis:</span> Existing investigation index (read-only)</td><td><span>Report edition:</span> {{ report_version }}</td></tr>
+      <tr><td><span>Evidence basis:</span> Existing investigation index (read-only)</td><td><span>Report version:</span> {{ report_version }}</td></tr>
       <tr><td><span>Preparation:</span> Offline, no cloud transmission</td><td><span>Distribution:</span> Authorized case personnel only</td></tr>
       <tr><td><span>Scope:</span> Indexed records and derived analysis</td><td><span>Limitations:</span> Refer to report body</td></tr>
     </table>

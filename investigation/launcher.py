@@ -14,6 +14,7 @@ from .evidence_index import InvestigationError, _safe_root, SCHEMA_VERSION
 from .evidence_search import findings, related, search, show, stats
 from .pipeline import build, verify
 from .timeline_views import timeline_events, timeline_audit
+from .quality_audit import quality_audit
 
 
 def _display(obj: object) -> None:
@@ -160,7 +161,7 @@ def open_investigation(run: Path) -> None:
         print("\nAURIX INVESTIGATION")
         print("1. Build / rebuild & verify index (offline)")
         print("2. Case overview + timeline relevance audit")
-        print("3. Highlights / investigator / original / comprehensive timeline")
+        print("3. Review / focus / highlights / investigator / original / comprehensive timeline")
         print("4. Specific evidence search")
         print("5. General Discovery leads")
         print("6. Show a source-linked record")
@@ -177,8 +178,9 @@ def open_investigation(run: Path) -> None:
             elif action == "2":
                 _display(stats(run))
                 _display(timeline_audit(run))
+                _display(quality_audit(run))
             elif action == "3":
-                view = input("Timeline view [highlights/investigator/original/comprehensive] [highlights]: ").strip().lower() or "highlights"
+                view = input("Timeline view [review/focus/highlights/investigator/original/comprehensive] [review]: ").strip().lower() or "review"
                 app = input("Application filter (optional): ").strip() or None
                 from_utc = input("From UTC (date/ISO; optional): ").strip() or None
                 to_utc = input("To UTC exclusive (date/ISO; optional): ").strip() or None

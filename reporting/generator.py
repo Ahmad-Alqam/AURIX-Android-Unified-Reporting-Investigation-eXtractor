@@ -159,6 +159,17 @@ def generate_reports(run_dir: str|Path, output_dir: str|Path|None=None, *, fmt:s
         exhibits=build_verified_exhibits(run)
         data['image_exhibits']=[{k:v for k,v in e.items() if k!='data_uri'} for e in exhibits['items']]
         data['exhibit_summary']={k:v for k,v in exhibits.items() if k!='items'}
+        from .evidence_first import varied_media
+        allowed_labels = {str(row.get('label')) for row in data.get('ai_indicators', [])}
+        featured_media = varied_media(exhibits['items'], allowed_labels=allowed_labels)
+        # Full technical preview uses diverse categories rather than repeating
+        # one source image in multiple locations. Original Gemini rows remain
+        # in the unchanged evidence index and findings annex.
+        technical_previews = varied_media(exhibits['items'], limit=6,
+                                          allowed_labels=allowed_labels)
+        data['brief_media_metadata'] = [{k:v for k,v in e.items() if k!='data_uri'}
+                                        for e in featured_media]
+        brief_media_previews = featured_media
         env=_template_env()
         css=(Path(__file__).resolve().parent/'assets'/'aurix_report.css').read_text(encoding='utf-8')
         logo_bytes=(Path(__file__).resolve().parent/'assets'/'aurix_logo.png').read_bytes()
@@ -182,7 +193,8 @@ def generate_reports(run_dir: str|Path, output_dir: str|Path|None=None, *, fmt:s
             for name,template in docs.items():
                 html=env.get_template(template).render(**data,css=css,logo_data_uri=logo_data_uri,
                                                       logo_small_uri=logo_small_uri,
-                                                      image_exhibit_previews=exhibits['items'])
+                                                      image_exhibit_previews=technical_previews,
+                                                      brief_media_previews=brief_media_previews)
                 (staging/(name+'.html')).write_text(html,encoding='utf-8')
             if fmt in ('pdf','both'):
                 from .pdf_renderer import render_pdf_from_html

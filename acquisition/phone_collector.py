@@ -509,10 +509,11 @@ class PhoneCollector:
                 else ""
             )
             script = (
+                f"if test -d {shlex.quote(root)}; then "
                 f"find {shlex.quote(root)} -maxdepth 12 "
                 f"-type f \\( {name_expression}"
                 f"{usage_expression} \\) "
-                " -print 2>&1 | head -n 501"
+                " -print 2>&1 | head -n 501; fi"
             )
 
             try:
@@ -550,8 +551,9 @@ class PhoneCollector:
 
             try:
                 listing = self._text(
-                    f"find {shlex.quote(base)} "
-                    "-maxdepth 5 -type f | head -n 1001",
+                    f"if test -d {shlex.quote(base)}; then "
+                    f"find {shlex.quote(base)} -maxdepth 5 -type f "
+                    "-print 2>&1 | head -n 1001; fi",
                     timeout=45
                 ).splitlines()
 
@@ -560,6 +562,8 @@ class PhoneCollector:
                         f"Media listing truncated: {base}"
                     )
 
+                if any(p.startswith("find:") or "Permission denied" in p for p in listing):
+                    warnings.append(f"Media directory scan incomplete: {base}")
                 found.extend(
                     p for p in listing[:1000]
                     if allowed_phone_path(p)
@@ -573,22 +577,69 @@ class PhoneCollector:
         # Important: this targeted scan runs BEFORE the generic per-root cap.
         # Otherwise popular system apps may exhaust that cap before Discord.
         # Only named Discord caches are retained; never copy entire caches.
+        # Filter BY FILENAME ON DEVICE before the output cap. Previously an
+        # unrelated 750-entry cache could exhaust the cap ahead of all selected
+        # message-cache candidates, creating a silent false-negative inventory.
+        discord_names = " -o ".join(
+            "-name " + shlex.quote(prefix + "*")
+            for prefix in DISCORD_CACHE_PREFIXES
+        )
         for root in DISCORD_COLLECTION_ROOTS:
             try:
                 paths = self._text(
+                    f"if test -d {shlex.quote(root)}; then "
                     f"find {shlex.quote(root)} -maxdepth 7 -type f "
-                    f"-print 2>&1 | head -n {DISCORD_CACHE_LIMIT + 1}",
+                    f"\\( {discord_names} \\) "
+                    f"-print 2>&1 | head -n {DISCORD_CACHE_LIMIT + 1}; fi",
                     timeout=60
                 ).splitlines()
                 if len(paths) > DISCORD_CACHE_LIMIT:
                     warnings.append(f"Discord cache listing truncated: {root}")
-                if any(p.startswith("find:") or "Permission denied" in p for p in paths):
+                scan_errors = [" ".join(p.split())[:180] for p in paths
+                               if p.startswith("find:") or "Permission denied" in p]
+                if scan_errors:
                     warnings.append(f"Discord cache not fully accessible: {root}")
+                    # Preserve actionable paths/error codes, not only a vague
+                    # warning. At most 3 details, no file content or ADB stdout
+                    # from successful file reads is recorded here.
+                    warnings.extend(f"Discord scan diagnostic: {msg}"
+                                    for msg in scan_errors[:3])
                 found.extend(p for p in paths[:DISCORD_CACHE_LIMIT]
                              if allowed_app_data_path(p)
                              and Path(p).name.casefold().startswith(DISCORD_CACHE_PREFIXES))
             except PhoneError:
                 warnings.append(f"Discord cache listing unavailable: {root}")
+
+        # Targeted usage statistics and Firefox discovery: these artifacts
+        # must not be hidden by a global discovery cap. This discovers only
+        # allowlisted regular files; absence is not evidence of nonexistence.
+        targeted_roots = (
+            ("Android usage statistics", "/data/system/usagestats", 800,
+             "-type f"),
+            ("Firefox profile databases", "/data/user/0/org.mozilla.firefox", 400,
+             r"-type f \( -name 'places.sqlite*' -o -name 'cookies.sqlite*' "
+             r"-o -name 'formhistory.sqlite*' \)"),
+            ("Firefox device-encrypted databases", "/data/user_de/0/org.mozilla.firefox", 250,
+             r"-type f \( -name 'places.sqlite*' -o -name 'cookies.sqlite*' "
+             r"-o -name 'formhistory.sqlite*' \)"),
+        )
+        for label, base, cap, expression in targeted_roots:
+            script = (f"if test -d {shlex.quote(base)}; then "
+                      f"find {shlex.quote(base)} -maxdepth 10 {expression} "
+                      f"-print 2>&1 | head -n {cap + 1}; fi")
+            try:
+                lines = self._text(script, timeout=65).splitlines()
+                if len(lines) > cap:
+                    warnings.append(f"{label} discovery truncated: {base}")
+                errors = [" ".join(x.split())[:160] for x in lines
+                          if x.startswith("find:") or "Permission denied" in x]
+                if errors:
+                    warnings.append(f"{label} discovery incomplete: {base}")
+                    warnings.extend(f"{label} diagnostic: {e}" for e in errors[:2])
+                found.extend(x for x in lines[:cap] if collectable_phone_path(x))
+            except PhoneError as exc:
+                warnings.append(f"{label} discovery unavailable: {base}: "
+                                + " ".join(str(exc).split())[:120])
 
         # Deep app-media targeted scans. Keep these before the general cap
         # so popular system packages do not hide WhatsApp/Snapchat media.
@@ -834,70 +885,96 @@ class PhoneCollector:
                     record["size_bytes"] = expected
 
                 else:
-                    # Copy selected file to temporary local storage.
-                    self._copy_bounded(
-                        remote,
-                        partial,
-                        expected
-                    )
-
-                    # Calculate SHA-256 of the collected file.
-                    local_hash, size = sha256_file(
-                        partial,
-                        file_limit + 1
-                    )
-
-                    if size != expected:
-                        raise PhoneError(
-                            "Source changed size during acquisition"
+                    # SQLite -wal/-shm/-journal sources are volatile on a live
+                    # phone. Retry ONLY those files using a new size/hash check
+                    # on each attempt. Never mark a mismatched copy collected;
+                    # repeated failures remain explicit in the manifest.
+                    volatile = remote.endswith(SIDECARS)
+                    max_attempts = 3 if volatile else 1
+                    last_problem = None
+                    for attempt in range(1, max_attempts + 1):
+                        record["capture_attempts"] = attempt
+                        partial.unlink(missing_ok=True)
+                        if attempt > 1:
+                            if not self._is_regular_file(remote):
+                                last_problem = "SQLite sidecar disappeared while retrying"
+                                break
+                            size_text = self._text(f"stat -c %s {quoted}").strip()
+                            if not size_text.isdecimal():
+                                last_problem = "SQLite sidecar size became unavailable"
+                                break
+                            expected = int(size_text)
+                            if expected > file_limit or expected > budget:
+                                last_problem = "SQLite sidecar size exceeds collection limit on retry"
+                                break
+                        # Before/after remote hashes help detect a live-file
+                        # rewrite even when the captured byte count is stable.
+                        before_hash = ""
+                        if volatile:
+                            try:
+                                before_hash = self._text(f"sha256sum {quoted}", timeout=120).split()[0]
+                            except (PhoneError, IndexError):
+                                pass
+                        self._copy_bounded(remote, partial, expected)
+                        local_hash, size = sha256_file(partial, file_limit + 1)
+                        if size != expected:
+                            last_problem = "Source changed size during acquisition"
+                            if attempt < max_attempts:
+                                continue
+                            break
+                        try:
+                            remote_hash = self._text(f"sha256sum {quoted}", timeout=120).split()[0]
+                        except (PhoneError, IndexError):
+                            remote_hash = ""
+                        if HASH.fullmatch(remote_hash):
+                            if remote_hash.lower() != local_hash:
+                                last_problem = "Source hash does not match captured bytes"
+                                if attempt < max_attempts:
+                                    continue
+                                break
+                            if volatile and HASH.fullmatch(before_hash) and before_hash.lower() != local_hash:
+                                last_problem = "SQLite sidecar changed between source hash checks"
+                                if attempt < max_attempts:
+                                    continue
+                                break
+                            verification = "source_hash_matched_after_copy"
+                            if volatile and HASH.fullmatch(before_hash):
+                                verification = "source_hash_matched_before_and_after_copy"
+                        else:
+                            # A live SQLite sidecar cannot safely be accepted
+                            # without a remote hash: an accurate local hash
+                            # alone would not prove a consistent transfer.
+                            if volatile:
+                                last_problem = "SQLite sidecar remote SHA-256 unavailable"
+                                if attempt < max_attempts:
+                                    continue
+                                break
+                            # For ordinary files retain an explicitly limited
+                            # baseline-only status, never remote verification.
+                            verification = "baseline_only"
+                        if volatile and not HASH.fullmatch(before_hash):
+                            last_problem = "SQLite sidecar pre-copy SHA-256 unavailable"
+                            if attempt < max_attempts:
+                                continue
+                            break
+                        os.replace(partial, destination)
+                        budget -= size
+                        record.update(
+                            status="collected",
+                            sha256=local_hash,
+                            size_bytes=size,
+                            verification=verification,
+                            local_path=destination.relative_to(run).as_posix()
                         )
-
-                    # Calculate source-side SHA-256 after transfer.
-                    # This cannot guarantee an atomic live snapshot.
-                    try:
-                        hash_result = self._text(
-                            f"sha256sum {quoted}",
-                            timeout=120
-                        ).split()
-
-                        remote_hash = (
-                            hash_result[0]
-                            if hash_result else ""
-                        )
-
-                    except PhoneError:
-                        remote_hash = ""
-
-                    if HASH.fullmatch(remote_hash):
-
-                        if remote_hash.lower() != local_hash:
-                            raise PhoneError(
-                                "Source hash does not match captured bytes"
-                            )
-
-                        verification = (
-                            "source_hash_matched_after_copy"
-                        )
-
+                        break
                     else:
-                        # The acquired copy still has a hash baseline.
-                        # But source-to-copy verification is unavailable.
-                        verification = "baseline_only"
-
-                    # Finalize only after successful local checks.
-                    os.replace(partial, destination)
-
-                    budget -= size
-
-                    record.update(
-                        status="collected",
-                        sha256=local_hash,
-                        size_bytes=size,
-                        verification=verification,
-                        local_path=destination.relative_to(
-                            run
-                        ).as_posix()
-                    )
+                        # Defensively guard against an unexpected empty loop.
+                        last_problem = last_problem or "No capture attempt succeeded"
+                    if record["status"] != "collected":
+                        raise PhoneError(
+                            (last_problem or "Could not capture verified SQLite sidecar")
+                            + (f" after {record['capture_attempts']} attempts" if volatile else "")
+                        )
 
             except (
                 OSError,
@@ -948,6 +1025,7 @@ class PhoneCollector:
             if category not in seen:
                 warnings.append(
                     "No candidate discovered for: " + category
+                    + " (allowlisted scan only; not proof of absence)"
                 )
 
         app_records = [record for record in records
@@ -975,11 +1053,15 @@ class PhoneCollector:
             warnings,
             acquisition_scope="selective_rooted_usb_including_app_private_data",
             scan_status=(
-                "incomplete" if (failed_count or excluded_by_policy or any(
+                "incomplete" if (failed_count or any(
                     "truncated" in warning.lower()
                     or "scan incomplete" in warning.lower()
                     or "not accessible" in warning.lower()
                     or "scan unavailable" in warning.lower()
+                    or "discovery incomplete" in warning.lower()
+                    or "discovery unavailable" in warning.lower()
+                    or "not fully accessible" in warning.lower()
+                    or "permission denied" in warning.lower()
                     for warning in warnings))
                 else "completed"
             ),
@@ -993,6 +1075,10 @@ class PhoneCollector:
                     row["status"] == "collected" for row in app_records
                 ),
                 "excluded_size_policy_files": excluded_by_policy,
+                "collection_status": (
+                    "failed" if failed_count else
+                    "partial_size_policy" if excluded_by_policy else "completed"
+                ),
             },
             scope_note=(
                 "Selective, non-atomic rooted acquisition of approved system, "

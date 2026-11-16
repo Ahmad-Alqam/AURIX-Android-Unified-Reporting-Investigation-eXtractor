@@ -70,7 +70,7 @@ class InvestigationQualityTest(unittest.TestCase):
         self.assertEqual(len(groups),1)
         self.assertEqual(groups[0]["member_count"],2)
         self.assertEqual(len([x for x in findings(self.run) if x["kind"]=="ai_media_indicator"]),1)
-        self.assertEqual(len([x for x in findings(self.run) if x["kind"]=="cross_app_link"]),1)
+        self.assertEqual(len([x for x in findings(self.run) if x["kind"]=="cross_app_link"]),0)
         self.assertFalse(any(x["kind"]=="technical_media_duplicate" for x in findings(self.run)))
         self.assertEqual(verify(self.run)["media_groups"],1)
 
@@ -141,7 +141,7 @@ class InvestigationQualityTest(unittest.TestCase):
         self.assertTrue(all(f["evidence_ids"] for f in result))
         self.assertTrue(all(f["is_ai_generated"] in (0,1) for f in result))
         self.assertTrue(all("criminal" not in f["title"].casefold() for f in result))
-        self.assertEqual(stats(self.run)["schema_version"],"2.3")
+        self.assertEqual(stats(self.run)["schema_version"],"2.6")
 
 
 if __name__=="__main__":unittest.main()

@@ -117,7 +117,10 @@ def render_pdf_from_html(html_file: Path, pdf_file: Path) -> None:
     pdf_file.unlink(missing_ok=True)
     # A private, disposable profile prevents interference with the investigator's
     # browser and avoids mixing report data into browsing history.
-    with tempfile.TemporaryDirectory(prefix='aurix-report-print-') as profile:
+    with tempfile.TemporaryDirectory(
+        prefix='aurix-report-print-',
+        ignore_cleanup_errors=True,
+    ) as profile:
         command = [
             str(browser),
             '--headless=new',

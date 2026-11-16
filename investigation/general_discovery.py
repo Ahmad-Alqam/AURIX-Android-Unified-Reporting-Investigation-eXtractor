@@ -59,11 +59,21 @@ def discover(con:sqlite3.Connection,run:Path,indicators:Path|None=None)->dict:
                            "telegram","snapchat","instagram","messenger","email"}):
                 # Shared media index references belong in groups, not discoveries.
                 continue
+        # A generic message-to-browser URL match is an association, not an
+        # investigative finding.  Routine links (social/video/sign-in/docs)
+        # can match without relevant conversation or media context. Preserve
+        # every match in `relationships` for user-directed searches, but do
+        # not automatically promote ANY browser URL match to a case finding.
+        # Relevance needs independent evidence or explicit case criteria;
+        # URL equality and timestamp proximity alone do not qualify.
+        if kind == "url" and rule != "message_download_url_v1":
+            continue
         # Keep weak relationships browsable via `related`, but do not promote
         # repeated URLs months apart into investigative leads.
         if strength == "weak":
             continue
-        finding_kind=("communication_media_link" if rule=="message_download_url_v1" or kind=="media_path" else
+        finding_kind=("communication_contact_link" if rule=="message_contact_exact_identifier_v1" else
+                      "communication_media_link" if rule=="message_download_url_v1" or kind=="media_path" else
                       "cross_app_link")
         _make_finding(con,rule,finding_kind,
                       "Shared exact " + kind,explanation,strength,[left,right],False)

@@ -14,7 +14,7 @@ import tempfile
 from .entity_extractor import extract_entities, extract_media_paths, normalized_media_path
 from .source_classification import classify, event_key, image_label_conflicts, investigator_timeline_decision, timeline_priority
 
-SCHEMA_VERSION = "2.3"
+SCHEMA_VERSION = "2.6"
 MAX_SEARCH_CHARS = 6500
 MAX_PREVIEW_CHARS = 260
 
