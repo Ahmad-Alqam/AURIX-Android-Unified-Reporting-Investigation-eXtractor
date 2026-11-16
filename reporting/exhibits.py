@@ -57,8 +57,16 @@ def build_verified_exhibits(run: Path, *, limit: int = MAX_EXHIBITS) -> dict:
                     presence = str(det.get('presence') or 'uncertain')[:48]
                     if presence not in ('real_object_in_scene', 'depiction_only', 'uncertain'):
                         continue
-                    # Prioritize apparent in-scene objects; model statement is unverified.
-                    score = 0 if presence == 'real_object_in_scene' else (1 if presence == 'uncertain' else 2)
+                    # Prefer media from messaging apps over unrelated application
+                    # artwork, then in-scene interpretations. This affects only
+                    # which verified previews are displayed, never findings.
+                    low_path = str(path).lower()
+                    chat_app = any(pkg in low_path for pkg in (
+                        'com.discord', 'com.snapchat.android', 'com.whatsapp',
+                        'org.telegram.messenger', 'com.instagram.android',
+                        'com.facebook.orca'))
+                    score = (0 if chat_app else 1,
+                             0 if presence == 'real_object_in_scene' else (1 if presence == 'uncertain' else 2))
                     picks.append((score, str(path), record, label, presence))
                     break
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
@@ -66,6 +74,10 @@ def build_verified_exhibits(run: Path, *, limit: int = MAX_EXHIBITS) -> dict:
 
     picks.sort(key=lambda p: (p[0], p[1]))
     result['candidates'] = len(picks)
+    chosen_hashes = set()
+    label_counts = {}
+    # Multiple paths for the same bytes remain visible in the annex/index;
+    # one exhibit per unique source content is enough for the report preview.
     for _, path, record, label, presence in picks:
         if len(result['items']) >= limit:
             break
@@ -74,6 +86,8 @@ def build_verified_exhibits(run: Path, *, limit: int = MAX_EXHIBITS) -> dict:
             source, expected, size = resolve_image(run, None, manifest, item)
             if size > MAX_IMAGE_BYTES or str(record.get('source_sha256','')).lower() != expected:
                 raise ValueError('source size/hash mismatch')
+            if expected in chosen_hashes or label_counts.get(label.lower(), 0) >= 2:
+                continue
             verified_hash, verified_size = sha256_bounded(source, MAX_IMAGE_BYTES)
             if (verified_hash.lower(), verified_size) != (expected, size):
                 raise ValueError('source baseline mismatch')
@@ -90,6 +104,8 @@ def build_verified_exhibits(run: Path, *, limit: int = MAX_EXHIBITS) -> dict:
             after_hash, after_size = sha256_bounded(source, MAX_IMAGE_BYTES)
             if (after_hash.lower(), after_size) != (expected, size):
                 raise ValueError('source changed while preview generated')
+            chosen_hashes.add(expected)
+            label_counts[label.lower()] = label_counts.get(label.lower(), 0) + 1
             result['items'].append({
                 'source_path': path,
                 'source_sha256': expected,

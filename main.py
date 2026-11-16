@@ -12,6 +12,7 @@ from pathlib import Path
 
 from acquisition import cli
 
+
 ADB_PATH = Path(__file__).resolve().parent / "adb" / "ADBTOOL" / "adb.exe"
 
 

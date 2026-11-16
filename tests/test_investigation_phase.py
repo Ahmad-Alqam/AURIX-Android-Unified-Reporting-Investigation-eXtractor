@@ -80,7 +80,7 @@ class InvestigationPhaseTest(unittest.TestCase):
         self.assertEqual(result["timeline_records"],4)
         self.assertEqual(result["gemini_records"],1)
         self.assertEqual(result["relationships"]["relationships"],1)
-        self.assertEqual(result["discovery"]["findings"],2)
+        self.assertEqual(result["discovery"]["findings"],1)
         self.assertEqual(verify(self.run)["fts_documents"],6)
         self.assertEqual(_sha(self.run/"normalized"/"forensic_records.jsonl"),original_hash)
         self.assertEqual(len(search(self.run,query="Discord",application="Discord")),2)
@@ -94,7 +94,7 @@ class InvestigationPhaseTest(unittest.TestCase):
         self.assertEqual(len(related(self.run,"discord-1")),1)
         self.assertEqual(show(self.run,"discord-1")["evidence"]["raw_data"]["Content"],
                          "Please review https://example.org/notes?id=9")
-        self.assertEqual(len(findings(self.run)),2)
+        self.assertEqual(len(findings(self.run)),1)
         self.assertEqual(stats(self.run)["normalized_records"],5)
 
     def test_gemini_hash_mismatch_stops_build(self):

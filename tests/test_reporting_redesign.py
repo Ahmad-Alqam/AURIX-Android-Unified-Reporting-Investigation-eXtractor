@@ -147,9 +147,10 @@ class InsightsTests(unittest.TestCase):
             timestamp_status=[{'timestamp_status': 'missing', 'count': 5}],
             media_issues=[], saved_ai=[{'index_status': 'stale_after_rebuild'}])
         titles = [i['title'] for i in items]
-        self.assertEqual(titles, ['Acquisition scan incomplete', 'Post-analysis integrity not fully confirmed',
-                                  'Image analysis incomplete', 'Timestamps not placed on the UTC timeline',
-                                  'Saved AI narratives are stale'])
+        self.assertEqual(titles, ['Acquisition scan incomplete', 'Post-analysis integrity requires review',
+                                  'Image API limitation', 'Timestamps not placed on the UTC timeline'])
+        self.assertEqual(items[2]['title'], 'Image API limitation')
+        self.assertEqual(items[2]['level'], 'info')
         self.assertIn('143', items[2]['text'])
         self.assertEqual(insights.attention_items(
             acquisition={'scan_status': 'complete', 'warnings': 0, 'post_integrity_status': 'ok'},
@@ -173,7 +174,7 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual(chips[0], ('', 'Index integrity', 'Verified'))
         self.assertEqual(chips[1][0], 'warn')
         self.assertIn('7 warnings', chips[1][2])
-        self.assertEqual(chips[2], ('warn', 'AI image coverage', '79.7%'))
+        self.assertEqual(chips[2], ('warn', 'Image service coverage', '79.7%'))
 
 
 class ChartTests(unittest.TestCase):
@@ -206,7 +207,7 @@ class SnapshotContractTests(unittest.TestCase):
 
     def test_new_fields_exist_and_old_ones_are_untouched(self):
         d = snapshot(self.run)
-        self.assertEqual(d['report_version'], '2.1')
+        self.assertEqual(d['report_version'], '2.2')
         for key in ('finding_groups', 'lead_counts', 'ai_indicators', 'rel_summary', 'activity', 'time_span',
                     'chronology', 'attention', 'observations', 'cover_chips', 'chart_data'):
             self.assertIn(key, d)

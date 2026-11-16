@@ -16,7 +16,7 @@ AI_RX = re.compile(r"AI media indicator:\s*(.+?)\s*\(([\w\-]+)\)", re.I)
 DELTA_RX = re.compile(r"recorded times\s+(\d+)\s+seconds apart", re.I)
 DIGITS_ONLY = re.compile(r"^[\W\d_]{0,3}$")
 
-KIND_ORDER = ("communication_media_link", "cross_app_link", "ai_media_indicator")
+KIND_ORDER = ("communication_media_link", "communication_browsing_link", "cross_app_link", "ai_media_indicator")
 STRENGTH_ORDER = {"strong": 0, "moderate": 1, "weak": 2, "unverified": 3}
 
 # Short, accurate labels. Plain-language variants are used by the Case Brief.
@@ -27,6 +27,12 @@ KIND_LABELS = {
         "plain_text": ("A message record and file/download records contain the same web link. "
                        "This can help retrace events but does not show who downloaded a file or why."),
     },
+    "communication_browsing_link": {
+        "short": "Message ↔ browser URL", "plural": "message ↔ browser URL matches",
+        "plain": "Messages and browser history that share an exact link",
+        "plain_text": ("A message record and a browser-history record contain the same exact URL "
+                       "within 24 hours. The match does not prove who opened the link."),
+    },
     "cross_app_link": {
         "short": "Same link in two apps", "plural": "same-link matches across apps",
         "plain": "The same link appears in different applications",
@@ -34,8 +40,8 @@ KIND_LABELS = {
                        "technical connection, not proof that either app caused an action."),
     },
     "ai_media_indicator": {
-        "short": "AI image indicator", "plural": "AI image indicators",
-        "plain": "Images an AI model flagged for closer inspection",
+        "short": "Visual media observation", "plural": "visual media observations",
+        "plain": "Visual media selected for review",
         "plain_text": ("An AI model suggested a visual category in indexed images. These labels are "
                        "unverified and may describe drawings, screenshots or toys."),
     },
@@ -44,7 +50,8 @@ OTHER_KIND = {"short": "Other rule-based lead", "plural": "other rule-based lead
               "plain_text": "A rule flagged a relationship worth reviewing; its meaning is not established."}
 
 RULE_LABELS = {
-    "message_download_url_v1": "Message URL = downloaded file URL",
+    "message_download_url_v1": "Message URL = file/download URL",
+    "message_browser_exact_url_v1": "Same URL in a message and browser visit",
     "cross_application_exact_url_v2": "Same URL in two applications",
     "exact_media_sha256_v2": "Identical image content (SHA-256)",
     "exact_media_path_v1": "Same media path in two records",
@@ -169,6 +176,19 @@ def group_findings(findings: list[dict], apps: dict | None = None) -> list[dict]
             what = "image" if g["count"] == 1 else "images"
             g["title"] = f'{g["label"].capitalize()} — {str(g["presence"]).replace("_", " ")}'
             g["headline"] = f'{g["count"]} {what} labelled “{g["label"]}” ({str(g["presence"]).replace("_", " ")})'
+        elif g["kind"] == "communication_browsing_link":
+            # Evidence pairs are browser/message observations. A grouped finding
+            # may include multiple history rows for a single message; never call
+            # the rows independent confirmations or assert a person opened a link.
+            message_apps = sorted({apps.get(e, "") for e in g["evidence_ids"]
+                                   if apps.get(e, "") not in ("", "Chrome", "Browser / Unspecified")})
+            app_name = message_apps[0] if len(message_apps) == 1 else "Communication"
+            browser_apps = sorted({apps.get(e, "") for e in g["evidence_ids"]
+                                   if apps.get(e, "") in ("Chrome", "Browser / Unspecified")})
+            browser = browser_apps[0] if len(browser_apps) == 1 else "browser"
+            g["title"] = f"{app_name} message ↔ {browser} history"
+            g["headline"] = (f"{g['count']} exact message/browser URL pair(s); "
+                             "records have timestamps within 24 hours, but do not prove who navigated")
         elif g["kind"] in ("communication_media_link", "cross_app_link"):
             hub_app = apps.get(hub, "record")
             peer_apps = sorted({apps.get(e, "") for e in peers} - {""})
@@ -342,7 +362,9 @@ def curate_chronology(linked: list[dict], highlights: list[dict], *, spread: int
     """
     seen = {e["record_id"] for e in linked}
     pool = [e for e in highlights if e["record_id"] not in seen and _informative(e)]
-    if len(pool) <= spread:
+    if spread <= 0:
+        chosen = []
+    elif len(pool) <= spread:
         chosen = pool
     else:
         idx = sorted({round(i * (len(pool) - 1) / (spread - 1)) for i in range(spread)})
@@ -352,7 +374,11 @@ def curate_chronology(linked: list[dict], highlights: list[dict], *, spread: int
     return {
         "rows": rows,
         "linked_count": len(linked), "sample_count": len(chosen),
-        "rule": ("Rows marked “Linked” are timestamped records cited by a finding or relationship. "
+        "rule": ("Selected source records are explicitly cited by a finding or "
+                 "documented message/file link. Ordinary browsing matches and "
+                 "background events are not sampled as case evidence. "
+                 "The prioritized highlight set is in AURIX_All_Highlights.csv; the full index is in investigation.db." if spread <= 0 else
+                 "Rows marked “Linked” are timestamped records cited by a finding or relationship. "
                  "Rows marked “Sample” are an even time-spread of high-priority timeline highlights, "
                  "excluding records whose preview is empty or only digits/symbols. "
                  "The complete set is in AURIX_All_Highlights.csv."),
@@ -369,24 +395,38 @@ def attention_items(*, acquisition: dict, image: dict, timestamp_status: list[di
     items = []
     scan = str(acquisition.get("scan_status") or "").lower()
     warns = acquisition.get("warnings")
-    if scan and scan not in ("not specified",) and scan != "complete":
+    if scan and scan not in ("not specified", "completed", "complete"):
         extra = f" with {warns} warning(s)" if warns else ""
         items.append({"level": "warn", "title": "Acquisition scan incomplete",
                       "text": f"The source acquisition reported scan status “{acquisition.get('scan_status')}”{extra}. "
                               "The original collection may be incomplete even though the saved index passes its own checks."})
     post = str(acquisition.get("post_integrity_status") or "").lower()
-    if post and post != "not specified" and post not in OK_INTEGRITY:
-        items.append({"level": "warn", "title": "Post-analysis integrity not fully confirmed",
-                      "text": f"Post-analysis integrity status is “{acquisition.get('post_integrity_status')}”. "
-                              "Some collected candidates may have changed or could not be re-verified."})
+    details=acquisition.get('integrity_details') or {}
+    changed=details.get('changed_or_unavailable')
+    uncovered=details.get('uncovered_candidate_records')
+    if isinstance(changed,int) and changed > 0:
+        items.append({"level":"warn", "title":"Collected evidence hash mismatch or unavailable",
+                      "text":f"{changed} collected file(s) failed post-analysis re-verification. "
+                             "Investigate before relying on affected sources."})
+    elif isinstance(uncovered,int) and uncovered > 0:
+        items.append({"level":"info", "title":"Partial acquisition coverage — collected hashes checked",
+                      "text":f"{uncovered} candidate(s) were not collected or had no SHA-256 baseline; "
+                             "this does not mean the collected files changed. The original manifest preserves the exclusions."})
+    elif post and post != "not specified" and post not in OK_INTEGRITY and post != 'verified_partial_coverage':
+        items.append({"level": "warn", "title": "Post-analysis integrity requires review",
+                      "text": f"The legacy status is “{acquisition.get('post_integrity_status')}”. "
+                              "Consult the original manifest's changed_or_unavailable count."})
     cov, status = image.get("coverage_pct"), str(image.get("status") or "")
     if (cov is not None and cov < 100) or status not in ("", "completed", "not recorded"):
         rem = image.get("remaining")
         gap = f" {rem:,} image(s) were not processed and must not be treated as cleared." if isinstance(rem, int) and rem > 0 else \
             " Unprocessed images must not be treated as cleared."
         pct = f"{cov}% coverage" if cov is not None else "coverage unknown"
-        items.append({"level": "warn", "title": "Image analysis incomplete",
-                      "text": f"The image-analysis stage ended as “{status}” with {pct}.{gap}"})
+        api_limited = status in ('paused_api_error','paused_quota','rate_limited')
+        items.append({"level": "info" if api_limited else "warn",
+                      "title": "Image API limitation" if api_limited else "Image processing incomplete",
+                      "text": (f"The external image API paused at {pct}; saved results are preserved." if api_limited
+                               else f"The image-processing stage ended as “{status}” with {pct}.") + gap})
     missing = sum(r["count"] for r in timestamp_status if r.get("timestamp_status") in ("missing", "unknown_timezone"))
     if missing:
         items.append({"level": "info", "title": "Timestamps not placed on the UTC timeline",
@@ -395,10 +435,8 @@ def attention_items(*, acquisition: dict, image: dict, timestamp_status: list[di
     if media_issues:
         items.append({"level": "warn", "title": "Image classification conflicts",
                       "text": f"{len(media_issues)} image record(s) carry a classification-quality flag (see section 6)."})
-    stale = [a for a in saved_ai if str(a.get("index_status") or "").startswith("stale")]
-    if stale:
-        items.append({"level": "info", "title": "Saved AI narratives are stale",
-                      "text": f"{len(stale)} saved AI analysis record(s) predate the current index and are not relied on."})
+    # Older contextual narratives remain stored in report JSON for provenance;
+    # they are not findings and should not be promoted as a warning in the brief.
     return items
 
 
@@ -411,11 +449,14 @@ def key_observations(*, overview: dict, audit: dict, groups: list[dict], rels: d
         parts = ", ".join(f'{t["findings"]} {kind_label(t["kind"], plural=True)}' for t in lc)
         shown = sum(t["findings"] for t in lc)
         total = int(overview.get("findings") or shown)
+        ai_count = sum(t["findings"] for t in lc if t["kind"] == "ai_media_indicator")
+        linked_count = shown - ai_count
+        summary = (f"{shown:,} findings are displayed: {linked_count:,} rule-based correlation leads and "
+                   f"{ai_count:,} unverified AI-media indicators ({parts}). "
+                   "The technical relationship count is separate; not every technical match becomes a finding.")
         if total > shown:
-            obs.append(f"The report presents {shown:,} of {total:,} rule-generated leads: {parts}. "
-                       "The complete finding list is in AURIX_All_Finding_References.csv.")
-        else:
-            obs.append(f"{shown:,} rule-generated leads were promoted for review: {parts}.")
+            summary += f" {total - shown:,} additional findings appear only in the complete CSV annex."
+        obs.append(summary)
     total_rel = sum(r["n"] for r in rels.get("by_kind_strength", []))
     if total_rel:
         kinds: dict = {}
@@ -430,6 +471,33 @@ def key_observations(*, overview: dict, audit: dict, groups: list[dict], rels: d
         obs.append(f"Image analysis covered {image['processed']:,} of {image['candidates']:,} candidate images; "
                    "labels are unverified model output.")
     return obs
+
+
+def acquisition_assessment(acquisition: dict) -> dict:
+    """Explain historical post-analysis manifest flags without laundering failures."""
+    details = acquisition.get("integrity_details") or {}
+    matched, changed, missed = (details.get("matched"), details.get("changed_or_unavailable"),
+                                details.get("uncovered_candidate_records"))
+    scan = str(acquisition.get("scan_status") or "not specified").lower()
+    if isinstance(matched, int) and isinstance(changed, int) and isinstance(missed, int):
+        if changed:
+            summary = (f"{matched:,} collected files matched their recorded SHA-256 values; "
+                       f"{changed:,} collected file(s) failed or could not be re-verified; "
+                       f"{missed:,} candidate(s) were not covered by a verified baseline.")
+            return {"label": "Collected-file integrity requires review", "summary": summary, "level": "warn"}
+        failed = (acquisition.get("collection_details") or {}).get("failed_candidate_files")
+        gap = (f"{failed:,} discovered candidate file(s) failed collection. "
+               if isinstance(failed, int) and failed == missed and failed > 0 else
+               f"{missed:,} candidate(s) were not collected or lacked a verified baseline. ")
+        summary = (f"{matched:,} collected files matched their recorded SHA-256 values; "
+                   "none of those collected hashes were reported changed. " + gap +
+                   "Hash verification applies only to the collected subset, not the whole phone.")
+        return {"label": "Verified collected subset; incomplete acquisition" if missed or scan == "incomplete"
+                else "Collected subset verified", "summary": summary,
+                "level": "warn" if missed or scan == "incomplete" else "info"}
+    return {"label": "Acquisition integrity not fully assessed",
+            "summary": "The available manifest does not establish complete-device coverage. "
+                       "Consult the original candidate statuses and hash checks.", "level": "warn"}
 
 
 def utc_parts(stamp: str | None) -> tuple[str, str]:
@@ -454,13 +522,24 @@ def cover_chips(*, verification: dict, acquisition: dict, image: dict) -> list[t
     scan = str(acquisition.get("scan_status") or "").lower()
     warns = acquisition.get("warnings")
     scan_txt = str(acquisition.get("scan_status") or "Not specified").replace("_", " ").capitalize()
-    if warns:
+    details = acquisition.get("integrity_details") or {}
+    matched, changed, uncovered = (details.get("matched"), details.get("changed_or_unavailable"),
+                                    details.get("uncovered_candidate_records"))
+    if isinstance(matched, int) and isinstance(changed, int) and changed == 0:
+        if isinstance(uncovered, int) and uncovered > 0:
+            failed = (acquisition.get("collection_details") or {}).get("failed_candidate_files")
+            tail = "failed collection" if isinstance(failed, int) and failed == uncovered else "unverified"
+            scan_txt = f"Partial: {matched:,} verified; {uncovered:,} {tail}"
+        elif scan in ("complete", "completed"):
+            scan_txt = f"{matched:,} collected files verified"
+    elif warns:
         scan_txt += f" · {warns} warning{'s' if warns != 1 else ''}"
     cov = image.get("coverage_pct")
     return [
         ("" if ok else "bad", "Index integrity", "Verified" if ok else "Not verified"),
         ("warn" if (scan not in ("complete", "not specified") or warns) else "", "Acquisition", scan_txt),
-        ("warn" if (cov is not None and cov < 100) else "", "AI image coverage", f"{cov}%" if cov is not None else "n/a"),
+        ("" if image.get('status')=='paused_api_error' else ("warn" if (cov is not None and cov < 100) else ""),
+         "Image service coverage", f"{cov}% · API limit" if image.get('status')=='paused_api_error' else (f"{cov}%" if cov is not None else "n/a")),
     ]
 
 

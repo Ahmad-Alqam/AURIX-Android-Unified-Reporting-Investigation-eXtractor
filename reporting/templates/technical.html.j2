@@ -3,9 +3,9 @@
 {% set doc_title = 'Digital Forensic Investigation Report' %}
 
 {% block cover %}
-{{ m.cover('Evidence dossier / Technical edition', 'Digital Forensic Investigation Report',
-   'A source-linked examination of the AURIX investigation index: findings first, then the timeline, relationships, provenance and limitations behind them.',
-   'Technical edition', cover_chips) }}
+{{ m.cover('Technical forensic dossier', 'Digital Forensic Investigation Report',
+   'Documented evidence, source provenance, examination methods, and limitations.',
+   'Technical report', cover_chips) }}
 {% endblock %}
 
 {% block body %}
@@ -15,12 +15,22 @@
 <div class="kpis">
   {{ m.kpi(overview.normalized_records, 'Normalized observations') }}
   {{ m.kpi(overview.relationships, 'Evidence relationships') }}
-  {{ m.kpi(overview.findings, 'Investigative leads', 'k-warn' if overview.findings else '') }}
-  {{ m.kpi(overview.gemini_records, 'AI image records', 'k-ai') }}
+  {{ m.kpi(overview.findings, 'Rule and AI findings') }}
+  {{ m.kpi(overview.gemini_records, 'Analyzed images') }}
 </div>
 {% for a in attention %}
 {% call m.callout(a.level, a.title) %}{{ a.text }}{% endcall %}
 {% endfor %}
+{% if evidence_stories %}
+<h2>Evidence connections at a glance</h2>
+<p class="sub">The matching source rows below are grouped by message and URL fingerprint, rather than presented as independent suspicious incidents.</p>
+{% for story in evidence_stories[:4] %}
+<div class="evidence-conclusion"><h3>{{ story.title }}</h3><p>{{ story.observation }}</p>
+<p class="source-tag">Message: {{ story.message.export }}{% if story.message.row is not none %} · row {{ story.message.row }}{% endif %} · {{ story.message.id | short }}
+  | linked rows: {% for peer in story.peers[:4] %}{{ peer.export }}{% if peer.row is not none %} ({{ peer.row }}){% endif %} · {{ peer.id | short }}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+<p class="story-boundary">{{ story.interpretation }}</p></div>
+{% endfor %}
+{% endif %}
 {% if observations %}
 <h2>Key observations</h2>
 <ul class="two-col-ul">{% for o in observations %}<li>{{ o }}</li>{% endfor %}</ul>
@@ -37,7 +47,7 @@
     <ul class="toc" style="columns:1">
       <li><a href="#scope"><b>02</b>Scope and acquisition</a></li><li><a href="#integrity"><b>03</b>Integrity and provenance</a></li>
       <li><a href="#leads"><b>04</b>Investigative leads</a></li><li><a href="#relationships"><b>05</b>Evidence relationships</a></li>
-      <li><a href="#timeline"><b>06</b>Timeline</a></li><li><a href="#ai"><b>07</b>AI image analysis</a></li>
+      <li><a href="#timeline"><b>06</b>Timeline</a></li><li><a href="#ai"><b>07</b>Visual media evidence</a></li>
       <li><a href="#inventory"><b>08</b>Evidence inventory</a></li><li><a href="#limits"><b>09</b>Limitations and sign-off</a></li>
       <li><a href="#appendix"><b>A</b>Lead evidence register</a></li>
     </ul></div>
@@ -52,9 +62,9 @@
     <tr><td class="k">Run ID</td><td class="mono">{{ run_id }}</td></tr>
     <tr><td class="k">Source classification</td><td>{{ source_type | pretty }}</td></tr>
     <tr><td class="k">Manifest available</td><td>{{ 'Yes' if manifest_present else 'No' }}</td></tr>
-    <tr><td class="k">Collected</td><td class="mono">{{ acquisition.recorded_at_utc }}</td></tr>
+    <tr><td class="k">Collected (UTC)</td><td class="mono report-datetime">{{ acquisition.recorded_at_utc[:19] | replace("T", " ") }}</td></tr>
     <tr><td class="k">Index schema</td><td>{{ schema_version }}</td></tr>
-    <tr><td class="k">Report produced</td><td class="mono">{{ generated_utc }}</td></tr>
+    <tr><td class="k">Report produced</td><td class="mono report-datetime">{{ generated_utc }}</td></tr>
     <tr><td class="k">Source changes</td><td>None; read-only index access, reports isolated in the run’s derived reporting/ directory</td></tr>
   </tbody></table>
   <table class="tbl kv"><thead><tr><th colspan="2">Acquisition and processing</th></tr></thead><tbody>
@@ -64,10 +74,23 @@
     <tr><td class="k">Candidate records</td><td>{{ acquisition.candidate_records | num if acquisition.candidate_records is not none else 'n/a' }}</td></tr>
     <tr><td class="k">Scan warnings</td><td>{{ acquisition.warnings if acquisition.warnings is not none else 'n/a' }}</td></tr>
     <tr><td class="k">ALEAPP stage</td><td>{{ m.state(acquisition.analysis_status) }} <span class="muted">{{ acquisition.aleapp_version }}</span></td></tr>
-    <tr><td class="k">Post-analysis integrity</td><td>{{ m.state(acquisition.post_integrity_status) }}</td></tr>
+    <tr><td class="k">Collected subset verification</td><td><b>{{ acquisition_assessment.label }}</b><div class="sm">See coverage statement below</div></td></tr>
+    <tr><td class="k">Original manifest status</td><td class="sm mono">{{ acquisition.post_integrity_status }}</td></tr>
     <tr><td class="k">Records normalized</td><td>{{ normalization_summary.records_normalized | num if normalization_summary.records_normalized is not none else 'n/a' }}</td></tr>
   </tbody></table>
 </div>
+<p class="sub acquisition-coverage"><b>Collection coverage:</b> {{ acquisition_assessment.summary }}</p>
+{% if acquisition.failed_candidates %}
+<h2>Files not acquired (failed candidates)</h2>
+<table class="tbl"><thead><tr><th style="width:58%">Source path</th><th>Reason recorded in acquisition manifest</th></tr></thead><tbody>
+{% for item in acquisition.failed_candidates[:8] %}<tr><td class="mono sm">{{ item.source_path }}</td><td>{{ item.reason }}{% if item.failure_detail %}<br><span class="sm">{{ item.failure_detail }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<p class="sub">Failed candidates are not counted as verified collected files. This historical result is not repaired by report regeneration.</p>
+{% endif %}
+{% if acquisition.warning_details %}
+<h2>Reported acquisition diagnostics</h2>
+<ul class="two-col-ul">{% for warning in acquisition.warning_details[:8] %}<li>{{ warning }}</li>{% endfor %}</ul>
+{% endif %}
 <h2>Examination process and evidence hierarchy</h2>
 <p class="sub" style="margin-bottom:2mm">Acquisition/import → ALEAPP extraction → normalization → timeline compilation → AI image interpretation → deterministic correlation → source-linked investigation → reporting. This document reads prior outputs; it does not rerun any stage.</p>
 <div class="grid2">
@@ -80,13 +103,40 @@
 {% call m.section(3, 'Integrity and provenance', 'integrity') %}
 <p class="sub" style="margin:0 0 2.4mm">Integrity here means indexed inputs and source-linked records remain consistent. It does not establish that every acquisition succeeded, that every parser was exhaustive, or that a model’s classification is true.</p>
 <table class="tbl"><thead><tr><th style="width:21%">Artifact</th><th style="width:29%">Relative path</th><th>SHA-256</th></tr></thead><tbody>
-{% for p in provenance %}<tr><td>{{ p.label }}</td><td class="mono sm">{{ p.relative_path }}</td><td class="fullid">{{ p.sha256 }}</td></tr>{% endfor %}
+{% for p in provenance %}<tr><td>{{ p.label }}</td><td class="mono sm">{{ p.relative_path }}</td><td class="fullid forensic-hash">{{ p.sha256[:32] }}<wbr>{{ p.sha256[32:] }}</td></tr>{% endfor %}
 </tbody></table>
 {% endcall %}
 
+{# ====================================================== EVIDENCE FIRST #}
+{% if communication_evidence or message_download_examples or message_browser_examples %}
+<section class="sec" id="evidence-excerpts">
+<h1><span class="n">E</span>Recovered communications &amp; linked files<small>Direct observations</small></h1>
+<p class="lede">Source-linked excerpts from the recovered Android records. The system does not invent or reconstruct missing messages.</p>
+{% if communication_evidence %}
+<table class="tbl evidence-table"><thead><tr><th style="width:18%">When (UTC)</th><th style="width:17%">App · type</th><th style="width:38%">Recorded content</th><th>Source / record</th></tr></thead><tbody>
+{% for e in communication_evidence %}
+<tr><td class="mono sm">{{ e.timestamp_utc[:19] }}</td><td><b>{{ e.application }}</b><div class="sm">{{ e.event_type | pretty }}</div></td><td><div class="bidi" dir="auto">{{ e.preview }}</div></td><td class="sm">{{ e.source_export }} · row {{ e.source_row }}<br><span class="id">{{ e.record_id | short }}</span></td></tr>
+{% endfor %}</tbody></table>
+{% endif %}
+{% if message_download_examples %}
+<h2>Exact message–file URL matches</h2>
+<table class="tbl"><thead><tr><th>Message source</th><th>Linked filename / source</th><th>Record identifiers</th></tr></thead><tbody>
+{% for rel in message_download_examples %}<tr><td>{{ rel.left_application }}: {{ rel.left_source }}</td><td>{{ rel.right_preview }}<br><span class="sm">{{ rel.right_source }}</span></td><td class="sm">{{ rel.left_record_id | short }}<br>{{ rel.right_record_id | short }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% if message_browser_examples %}
+<h2>Exact message–browser URL matches</h2>
+<p class="sub">These are URL-and-time comparisons between distinct source rows, not proof that a link was followed or a message was read.</p>
+<table class="tbl"><thead><tr><th style="width:24%">Applications</th><th style="width:30%">Recorded UTC times</th><th>Source / row / reference</th></tr></thead><tbody>
+{% for rel in message_browser_examples %}<tr><td>{{ rel.left_application }} ↔ {{ rel.right_application }}</td>
+<td class="sm mono">{{ rel.left_time[:19] }}<br>{{ rel.right_time[:19] }}</td>
+<td class="sm">{{ rel.left_source }} ({{ rel.left_source_row }})<br>{{ rel.right_source }} ({{ rel.right_source_row }})<br><span class="id">{{ rel.left_record_id | short }}</span> <span class="id">{{ rel.right_record_id | short }}</span></td></tr>{% endfor %}
+</tbody></table>{% endif %}
+</section>
+{% endif %}
+
 {# ================================================================= 4 LEADS #}
-{% call m.section(4, 'Investigative leads', 'leads', (overview.findings ~ ' findings · ' ~ finding_groups | length ~ ' grouped')) %}
-<p class="lede" style="font-size:9.4pt">Leads are rule-generated and <b>not</b> determinations of intent, guilt or criminal conduct. Strength labels are system-generated, not probabilities. Near-identical findings are grouped; full identifiers for the findings displayed here are in Appendix A. All finding identifiers are retained in <span class="mono">AURIX_All_Finding_References.csv</span>.</p>
+{% call m.section(4, 'Documented findings and AI observations', 'leads', (overview.findings ~ ' findings · ' ~ finding_groups | length ~ ' grouped')) %}
+<p class="lede" style="font-size:9.4pt">Findings are indexed observations: source-linked rule correlations and separate unverified AI interpretations. Neither constitutes a determination of intent, guilt or criminal conduct. Strength labels are system-generated, not probabilities. Near-identical findings are grouped; full identifiers for the findings displayed here are in Appendix A. All finding identifiers are retained in <span class="mono">AURIX_All_Finding_References.csv</span>.</p>
 {% if findings_omitted %}
 {% call m.callout('info', 'Report display is a bounded selection') %}The detailed lead section displays {{ findings_shown | num }} of {{ overview.findings | num }} indexed findings. The remaining {{ findings_omitted | num }} findings are preserved in AURIX_All_Finding_References.csv. This display limit does not mean the excluded findings were unimportant.{% endcall %}
 {% endif %}
@@ -97,8 +147,7 @@
     <h3>{{ g.title }}</h3>
     <p>{{ g.headline }}{% if g.delta_text %} · recorded times {{ g.delta_text }}{% endif %}.</p>
     <div class="badges">
-      {{ m.badge('ai', g.kind_label) if g.is_ai else m.badge('info', g.kind_label) }}
-      {{ m.badge('ai', 'AI · unverified') if g.is_ai else m.badge('muted', 'Deterministic rule') }}
+      {{ m.badge('info', 'Visual-media observation') if g.is_ai else m.badge('info', g.kind_label) }}
       {% if not g.is_ai %}{{ m.badge('warn' if g.strength in ['unverified','weak'] else 'info', g.strength) }}{% endif %}
     </div>
     <div class="refs"><span>{{ g.count }} finding{{ 's' if g.count != 1 }}</span><span>·</span><span class="mono">{{ g.rule_id }}</span><span>·</span><span>records</span>{% for e in g.evidence_ids[:3] %}<span class="id">{{ e | short }}</span>{% endfor %}{% if g.evidence_ids | length > 3 %}<span>+{{ g.evidence_ids | length - 3 }} more</span>{% endif %}</div>
@@ -110,7 +159,7 @@
 
 {# ========================================================= 5 RELATIONSHIPS #}
 {% call m.section(5, 'Evidence relationships', 'relationships', (overview.relationships ~ ' total')) %}
-<p class="sub" style="margin:0 0 3mm">An exact URL, matching SHA-256 or identical media path does <b>not</b> establish who sent, opened, downloaded or possessed a file. Relationships are grouped by rule and application pair; the complete set is in <span class="mono">AURIX_All_Relationships.csv</span>.</p>
+<p class="sub" style="margin:0 0 3mm">An exact URL, matching SHA-256 or identical media path does <b>not</b> establish who sent, opened, downloaded or possessed a file. Routine message/browser and cross-app URL matches are <b>searchable technical associations, not automatically promoted findings</b>; they are omitted from the selected examples below and preserved in the complete <span class="mono">AURIX_All_Relationships.csv</span>.</p>
 {% if chart_data.rel_kinds %}
 <div class="grid2" style="align-items:start">
   <div class="fig"><div class="fig-t">By identifier type</div>
@@ -159,7 +208,7 @@
 {{ stacked(chart_data.timestamp_parts, width=673, height=12, title='Timestamp validity') }}
 <ul class="legend">{% for t in chart_data.timestamps %}<li><i class="{{ t.legend }}"></i><b>{{ t.count | num }}</b>&nbsp;{{ t.label }}&nbsp;<em>{{ t.note }}</em></li>{% endfor %}</ul></div>
 {% endif %}
-<h2>Selected chronology <span class="muted" style="font-weight:400;font-size:8pt">({{ chronology.rows | length }} of {{ timeline_audit.highlights_timeline_observations | num }} highlights)</span></h2>
+<h2>Selected chronology — source-linked events <span class="muted" style="font-weight:400;font-size:8pt">({{ chronology.rows | length }} of {{ timeline_audit.highlights_timeline_observations | num }} highlights)</span></h2>
 <p class="sub" style="margin:0 0 2mm">{{ chronology.rule }} Times are UTC; ambiguous or missing timestamps are never placed on this list.</p>
 <table class="tbl"><thead><tr><th style="width:14%">UTC</th><th style="width:10%">Basis</th><th style="width:18%">Application · event</th><th>Detail</th><th style="width:24%">Source</th></tr></thead><tbody>
 {% for e in chronology.rows %}{% set d = utc_parts(e.timestamp_utc) %}
@@ -173,11 +222,11 @@
 {% endcall %}
 
 {# ============================================================== 7 AI IMAGES #}
-{% call m.section(7, 'AI image analysis', 'ai') %}
+{% call m.section(7, 'Visual media evidence', 'ai') %}
 <div class="grid2" style="align-items:center">
   <div><div class="fig-t">Stage coverage</div>
   {% if image.candidates and image.processed is not none %}{{ meter(image.processed, image.candidates, width=325, height=10, title='Image stage coverage') }}
-  <p class="sub"><b>{{ image.processed | num }}</b> of <b>{{ image.candidates | num }}</b> candidate images processed ({{ image.coverage_pct }}%) · status {{ m.state(image.status) }}</p>
+  <p class="sub"><b>{{ image.processed | num }}</b> of <b>{{ image.candidates | num }}</b> candidate images processed ({{ image.coverage_pct }}%) · {% if image.status == 'paused_api_error' %}external API limitation; saved work preserved{% else %}{{ m.state(image.status) }}{% endif %}</p>
   {% else %}<p class="sub">Coverage was not recorded.</p>{% endif %}</div>
   <table class="tbl kv"><tbody>
     <tr><td class="k">Model</td><td>{{ image.model }}</td></tr>
@@ -186,9 +235,9 @@
     <tr><td class="k">Classification contradictions</td><td>{{ media_issues | length }}</td></tr>
   </tbody></table>
 </div>
-{% call m.callout('ai', 'Interpretation boundary') %}Model labels — including “real object in scene” — are not a verified identification of a physical weapon, event, ownership or intent. Repeat observations may reference the same underlying image.{% endcall %}
+<p class="sub">Image labels are computer-assisted descriptions; the linked original media must be checked to establish what is depicted.</p>
 {% if ai_indicators %}
-<h2>Objects the model flagged</h2>
+<h2>Indexed visual categories</h2>
 <table class="tbl"><thead><tr><th style="width:30%">Label</th><th style="width:34%">Model’s presence assessment</th><th class="num" style="width:12%">Images</th><th>Lead</th></tr></thead><tbody>
 {% for r in ai_indicators %}<tr><td><b>{{ r.label | capitalize }}</b></td><td>{{ r.presence | pretty }}</td><td class="num">{{ r.images }}</td><td class="mono">{{ r.ref }}</td></tr>{% endfor %}
 </tbody></table>
@@ -199,29 +248,23 @@
 {% for i in media_issues[:15] %}<tr><td class="id">{{ i.record_id | short }}</td><td>{{ i.reported_label }}</td><td>{{ i.issue_code | pretty }}</td></tr>{% endfor %}
 </tbody></table>
 {% endif %}
-{% if saved_ai %}
-<h2>Saved contextual AI analyses</h2>
-<p class="sub" style="margin:0 0 2mm">Recorded for audit only. This generator does not quote their conclusions as evidence and performs no cloud request.</p>
-<table class="tbl"><thead><tr><th style="width:22%">Analysis ID</th><th style="width:12%">Mode</th><th>Generated</th><th style="width:24%">Revalidation</th></tr></thead><tbody>
-{% for a in saved_ai %}<tr><td class="id">{{ a.analysis_id | short }}</td><td>{{ a.mode }}</td><td class="mono sm">{{ a.generated_at_utc }}</td><td>{{ m.badge('warn' if a.index_status.startswith('stale') else 'ok', a.index_status | pretty) }}</td></tr>{% endfor %}
-</tbody></table>
-{% endif %}
+
 {% endcall %}
 
 {# ======================================================= VERIFIED EXHIBITS #}
 {% if image_exhibit_previews %}
 <div class="sec" id="image-exhibits">
 <h2>Selected visual exhibits · verified local thumbnails</h2>
-<p class="sub">These are derived previews, not source replacements. Each source file was located inside the run and checked against its acquisition SHA-256/size baseline before preview generation. AI categories are unverified. The PDF embeds the previews; original file bytes remain in their source locations.</p>
+<p class="sub">These are derived previews, not source replacements. Each source file was located inside the run and checked against its acquisition SHA-256/size baseline before preview generation. AI categories are unverified. The PDF embeds the previews; original file bytes remain in their source locations. A visual resemblance or a related filename is not proof that a preview is an attachment mentioned in any recovered message.</p>
 <div class="exhibit-grid">
 {% for ex in image_exhibit_previews %}
 <figure class="exhibit"><img src="{{ ex.data_uri }}" alt="Verified thumbnail of source {{ loop.index }}">
-<figcaption><b>Exhibit {{ loop.index }} — {{ ex.label }}</b> · {{ ex.presence | pretty }} (AI, unverified)<br>
+<figcaption><b>Exhibit {{ loop.index }} — {{ ex.label }}</b> · {{ ex.presence | pretty }} <br>
 <span class="exhibit-path">{{ ex.source_path }}</span><br><span class="exhibit-hash">SHA-256 {{ ex.source_sha256 }}</span></figcaption></figure>
 {% endfor %}
 </div></div>
 {% elif exhibit_summary is defined and exhibit_summary.candidates %}
-<p class="sub">No source-verified inline exhibits could be produced from the available local files. {{ exhibit_summary.candidates }} AI-positive source record(s) were considered; the report does not substitute guesses or unverified gallery thumbnails. Consult the original Gemini findings and source media.</p>
+<p class="sub">No source-verified inline exhibits could be produced from the available local files. {{ exhibit_summary.candidates }} image records with reported detections were considered; the report does not substitute guesses or unverified gallery thumbnails. Consult the original Gemini findings and source media.</p>
 {% endif %}
 
 {# ============================================================== 8 INVENTORY #}
@@ -246,19 +289,19 @@
 A verified report manifest confirms report-file integrity, not acquisition completeness.
 {% endcall %}{% endif %}
 <div class="keep"><ol class="two-col-ul" style="padding-left:5mm">{% for l in limits %}<li>{{ l }}</li>{% endfor %}</ol>
-{% call m.callout('warn', 'Forensic conclusion status') %}This report records observations, verifiable metadata relationships and unverified model interpretations. No automatic determination of wrongdoing, intent, physical possession, authorship or deletion has been made.{% endcall %}</div>
+<p class="method-note">The conclusions below are source-linked observations and exact-identifier matches. They do not establish who acted or why; image categories remain computer-assisted.</p></div>
+<p class="sub"><b>Conclusion status:</b> Exact-URL message/file matches and indexed messages are documented in the source-linked evidence sections above. Image categories remain unverified model interpretations. No reliable record in this dossier establishes a shared conversation across apps, the identity of participants, transfer initiation, or the purpose of the communications.</p>
 <h2>Reproduction</h2>
 <p class="sub">Re-run the integrity checks with <span class="mono">python -m investigation verify --run-dir "&lt;case-run&gt;"</span> and inspect any cited record with <span class="mono">python -m investigation show --run-dir "&lt;case-run&gt;" --record-id "&lt;id&gt;"</span>. Reports use UTC. Original artifacts, the original timeline, case manifests and AI findings are not rewritten. {{ generation_note }}</p>
 <div class="sign"><div><b>Prepared by</b>AURIX Reporting {{ report_version }} · {{ generated_utc }}</div><div><b>Reviewed by (name · role · date)</b>Examiner sign-off</div></div>
 {% endcall %}
 
 {# ================================================================ APPENDIX #}
-<section class="sec pagebreak" id="appendix"><h1><span class="n">A</span>Lead evidence register<small>Full identifiers</small></h1>
-<p class="sub" style="margin:0 0 2.4mm">Complete finding and source-record identifiers for the leads displayed in section 4. Use them with <span class="mono">python -m investigation show</span>.</p>
-<table class="tbl"><thead><tr><th style="width:7%">Ref</th><th style="width:46%">Finding IDs</th><th>Source record IDs</th></tr></thead><tbody>
-{% for g in finding_groups %}<tr><td class="mono"><b>{{ g.ref }}</b></td>
-<td>{% for f in g.finding_ids %}<div class="fullid">{{ f }}</div>{% endfor %}</td>
-<td>{% for e in g.evidence_ids %}<div class="fullid">{{ e }}</div>{% endfor %}</td></tr>{% endfor %}
+<section class="sec" id="appendix"><h1><span class="n">A</span>Lead evidence register<small>Navigation to full records</small></h1>
+<p class="sub">Each lead is source-linked. This compact register shows sample identifiers; complete, untruncated finding IDs and all supporting record IDs are preserved in <b>AURIX_All_Finding_References.csv</b>.</p>
+<table class="tbl"><thead><tr><th style="width:10%">Lead</th><th style="width:39%">Observation</th><th style="width:12%">Records</th><th>Example source identifiers</th></tr></thead><tbody>
+{% for g in finding_groups %}<tr><td class="mono"><b>{{ g.ref }}</b></td><td>{{ g.title }}</td><td>{{ g.evidence_ids | length }}</td>
+<td>{% for e in g.evidence_ids[:2] %}<span class="id">{{ e | short }}</span> {% endfor %}</td></tr>{% endfor %}
 </tbody></table>
 </section>
 {% endblock %}

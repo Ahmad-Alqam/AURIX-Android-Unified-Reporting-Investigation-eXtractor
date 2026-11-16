@@ -36,8 +36,10 @@ def _time_seconds(value: str | None) -> float | None:
 
 def _rule(kind, left, right):
     """Return (rule,strength,kind) only for independently supported links."""
-    a,app_a,origin_a,time_a,exp_a,cat_a=left
-    b,app_b,origin_b,time_b,exp_b,cat_b=right
+    a,app_a,origin_a,time_a,exp_a,cat_a,*extra_a=left
+    b,app_b,origin_b,time_b,exp_b,cat_b,*extra_b=right
+    event_a=extra_a[0] if extra_a else ""
+    event_b=extra_b[0] if extra_b else ""
     if a==b: return None
     if kind=="sha256":
         if origin_a==origin_b=="normalized":return None
@@ -48,7 +50,44 @@ def _rule(kind, left, right):
         if origin_a != "gemini" and origin_b != "gemini":
             if app_a==app_b or exp_a==exp_b:return None
         return "exact_media_path_v1", "strong", "media_reference"
+    if kind in {"email", "phone"}:
+        # Contacts are directory observations, not verified participants.
+        # Require one explicit contact record and one actual communication
+        # record. An exact shared identifier is a lead, NOT identity proof.
+        def is_contact(exp, cat, event):
+            exp = str(exp).casefold()
+            return (cat in {"contacts", "contact"} or
+                    event in {"contact_observation", "contact_record"} or
+                    exp.startswith(("contacts.tsv", "contacts -", "address book")))
+        def is_message(cat, event):
+            return (cat in COMMUNICATION_CATEGORIES and cat != "discord_cache" and
+                    (event.startswith(("message_", "media_message_", "call_record_")) or
+                     event in {"sms_message", "mms_message", "whatsapp_message",
+                               "telegram_message", "messenger_message"}))
+        if ((is_contact(exp_a,cat_a,event_a) and is_message(cat_b,event_b)) or
+            (is_contact(exp_b,cat_b,event_b) and is_message(cat_a,event_a))):
+            if exp_a != exp_b and origin_a == origin_b == "normalized":
+                return "message_contact_exact_identifier_v1", "moderate", "communication_contact"
     if kind=="url":
+        # An exact URL observed in an independently attributed message and
+        # browser visit is a WEAK, searchable technical association, not
+        # evidence of case relevance, suspicion or a navigation action.
+        # Cache endpoints, cookies, and generic API metadata are excluded.
+        browser = lambda app, event: (app in {"Chrome", "Firefox"}
+                                       and event in {"web_visit", "web_history"})
+        message = lambda cat, event: (cat in COMMUNICATION_CATEGORIES
+                                      and cat != "discord_cache"
+                                      and (event.startswith(("message_", "media_message_"))
+                                           or event in {"sms_message", "mms_message",
+                                               "whatsapp_message", "telegram_message",
+                                               "messenger_message", "discord_cached_message_record"}))
+        if ((browser(app_a,event_a) and message(cat_b,event_b)) or
+            (browser(app_b,event_b) and message(cat_a,event_a))):
+            if app_a != app_b and origin_a == origin_b == "normalized":
+                delta_a, delta_b = _time_seconds(time_a), _time_seconds(time_b)
+                if (delta_a is not None and delta_b is not None
+                        and abs(delta_a-delta_b) <= 86400):
+                    return "message_browser_exact_url_v1", "weak", "communication_browsing"
         # Message attachment URL recorded again in Android Downloads is a
         # known cross-source association, not proof the message caused it.
         comm_download=(cat_a in COMMUNICATION_CATEGORIES and cat_b=="downloads") or (
@@ -87,7 +126,7 @@ def correlate(con: sqlite3.Connection) -> dict:
             counts["skipped_entity_frequency_total"]+=freq
             continue
         rows=con.execute("""SELECT a.record_id,a.application,a.source_type,
-            a.timestamp_utc,a.source_export,a.category
+            a.timestamp_utc,a.source_export,a.category,a.event_type
             FROM artifact_entities ae JOIN artifacts a ON ae.record_id=a.record_id
             WHERE ae.entity_id=? ORDER BY a.record_id""",(entity_id,)).fetchall()
         accepted=0
@@ -109,6 +148,12 @@ def correlate(con: sqlite3.Connection) -> dict:
                     description="Same canonical Android media path referenced in distinct evidence records"
                 elif rule_id=="message_download_url_v1":
                     description="Message and download metadata contain the same exact URL; causality not established"
+                elif rule_id=="message_browser_exact_url_v1":
+                    description="A message and an independently attributed browser visit recorded the exact URL within 24 hours; navigation, authorship, intent, and causality are not established"
+                elif rule_id=="message_contact_exact_identifier_v1":
+                    description=("Communication and contact records contain the same exact "
+                                 f"{kind}; the contact record does not establish sender, "
+                                 "account ownership, identity, or causality")
                 else:
                     description=f"Exact normalized {kind} appears in two independently attributed applications"
                 if delta is not None:

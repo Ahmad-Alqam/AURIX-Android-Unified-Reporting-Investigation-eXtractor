@@ -12,6 +12,7 @@ from .pipeline import build,verify
 from .evidence_search import search,show,related,findings,stats,media_groups
 from .ai_investigation import analyze,preflight,saved_insights,verify_ai
 from .timeline_views import timeline_events,timeline_audit
+from .quality_audit import quality_audit
 
 
 def _print(obj):
@@ -23,7 +24,7 @@ def main(argv=None)->int:
     sub=p.add_subparsers(dest="command",required=True)
     for name in ("build","verify","search","show","related","discover","groups","stats",
                  "ai-preflight","ai-ask","ai-discover","ai-results","ai-verify",
-                 "timeline","timeline-audit"):
+                 "timeline","timeline-audit","quality-audit"):
         sp=sub.add_parser(name)
         sp.add_argument("--run-dir",required=True,help="Existing AURIX run-*/ directory")
         if name=="build":sp.add_argument("--indicators-file",help="Optional JSON {terms: [...]}")
@@ -40,7 +41,7 @@ def main(argv=None)->int:
         if name=="ai-verify":sp.add_argument("--allow-stale",action="store_true",
             help="Report older AI analyses as stale after rebuilding; never count them as current")
         if name=="timeline":
-            sp.add_argument("--view",choices=("original","investigator","highlights","comprehensive"),default="investigator")
+            sp.add_argument("--view",choices=("review","focus","original","investigator","highlights","comprehensive"),default="review")
             sp.add_argument("--app",help="Exact application/source attribution")
             sp.add_argument("--from-utc",help="Inclusive UTC date or aware ISO datetime")
             sp.add_argument("--to-utc",help="Exclusive UTC date or aware ISO datetime")
@@ -92,6 +93,7 @@ def main(argv=None)->int:
         elif args.command=="ai-results":result=saved_insights(run,args.limit)
         elif args.command=="ai-verify":result=verify_ai(run,allow_stale=args.allow_stale)
         elif args.command=="timeline-audit":result=timeline_audit(run)
+        elif args.command=="quality-audit":result=quality_audit(run)
         elif args.command=="timeline":result=timeline_events(run,view=args.view,application=args.app,
              from_utc=args.from_utc,to_utc=args.to_utc,limit=args.limit,
              include_copies=args.include_copies,ascending=not args.descending)

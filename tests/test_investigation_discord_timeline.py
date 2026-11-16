@@ -73,7 +73,7 @@ class DiscordCachedMessageTimelineTests(unittest.TestCase):
         timeline_before = _sha(self.run / "timeline" / "timeline.db")
 
         result = build(self.run)
-        self.assertEqual(result["schema_version"], "2.3")
+        self.assertEqual(result["schema_version"], "2.6")
         self.assertEqual(verify(self.run)["normalized_records"], 6)
         self.assertEqual(source_before, _sha(self.run / "normalized" / "forensic_records.jsonl"))
         self.assertEqual(timeline_before, _sha(self.run / "timeline" / "timeline.db"))

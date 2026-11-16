@@ -131,3 +131,39 @@ python -m investigation ai-verify --run-dir "$run" --allow-stale
 these are not counted as valid current-case analyses. The original strict
 verification remains available without that flag. For full upgrade instructions
 and the two case paths, see `ACCURACY_V2_README.md` in the package root.
+
+## Native evidence/timeline improvements (2026-11-16)
+
+The default `timeline` view is now `focus`: it shows all high-signal and
+non-browser investigator observations plus **at most two chronologically first
+ordinary Chrome/Firefox visits per UTC day**. These visits are a navigation
+sample, **not** a representation of all visits or a suspicion score. Full
+browser history remains in `--view investigator`, `--view original`, and
+`--view comprehensive`, with full-text search unchanged. Supplying `--app Chrome`
+or `--app Firefox` to `--view focus` disables browser sampling.
+
+```powershell
+python -m investigation timeline --run-dir "$run" --view focus --limit 100
+python -m investigation timeline --run-dir "$run" --view investigator --app Chrome --limit 100
+python -m investigation timeline-audit --run-dir "$run"
+```
+
+General Discovery now includes a **moderate, source-linked exact-URL
+communication ↔ browser-visit link** only when the two independently attributed
+records are timestamped within 24 hours. Identical URLs in raw API cache
+metadata do not qualify. These links do **not** prove a browser action was
+caused by a message, user intent, or unlawful behavior.
+
+This changes the derived investigation rules (schema **2.4**). Rebuild the
+**existing case investigation index** offline for new rule results; it does not
+rerun ADB, ALEAPP, image analysis, or normalization and does not modify their
+source files. Back up the previous `investigation/` directory first if saved
+Gemini text interpretations need to be retained as historical/stale outputs.
+
+For future authorized *live* acquisitions, `phone_collector.py` retries
+SQLite WAL/SHM/journal content mismatches up to three times, preserving failed
+status when bytes never verify; this does not retroactively recover the
+original two failed Magisk files. Discord cache discovery now filters named
+candidate files on the phone **before** its safety cap and records specific
+bounded errors when device paths remain inaccessible. Root/SELinux/lockscreen
+restrictions cannot be bypassed by offline reindexing.
