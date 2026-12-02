@@ -295,3 +295,7 @@ svg.ch{display:block;overflow:visible;font-family:var(--sans)}
 .source-match-records{margin:1.8mm 0 1.5mm}
 .source-match-row{font-size:8.2pt;line-height:1.36;margin:0!important;padding:1.3mm 0;border-bottom:.5pt solid var(--line2);overflow-wrap:anywhere}
 .source-match-row span{font-size:7.3pt;color:var(--muted)}
+
+/* Offline evidence navigation; links resolve only with the original case folder. */
+.resource-link{font-size:8.8pt;line-height:1.48;border-top:.7pt solid var(--line);padding:2.4mm 0;margin:2.2mm 0 2.8mm;break-inside:avoid}
+.resource-link a{color:var(--brand);font-weight:700;text-decoration:underline;text-underline-offset:1.3px}

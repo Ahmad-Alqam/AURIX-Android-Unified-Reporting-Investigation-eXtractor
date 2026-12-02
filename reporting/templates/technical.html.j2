@@ -235,6 +235,12 @@
     <tr><td class="k">Classification contradictions</td><td>{{ media_issues | length }}</td></tr>
   </tbody></table>
 </div>
+{% if media_index is defined and media_index and media_index.href is defined and media_index.href %}
+<p class="resource-link"><b>Collected image inventory:</b>
+<a href="{{ media_index.href }}">Open all accessible acquired and derived images</a>
+({{ media_index.original_verified }} verified acquired, {{ media_index.derived_verified }} verified derived).
+Local navigation only; moving the PDF without the case folder breaks source-file links. This inventory is separate from the {{ image.processed if image.processed is not none else 'unreported' }} Gemini processed records.</p>
+{% endif %}
 <p class="sub">Image labels are computer-assisted descriptions; the linked original media must be checked to establish what is depicted.</p>
 {% if ai_indicators %}
 <h2>Indexed visual categories</h2>
@@ -289,6 +295,11 @@
 A verified report manifest confirms report-file integrity, not acquisition completeness.
 {% endcall %}{% endif %}
 <div class="keep"><ol class="two-col-ul" style="padding-left:5mm">{% for l in limits %}<li>{{ l }}</li>{% endfor %}</ol>
+{% if annex_links is defined and annex_links %}
+<p class="resource-link"><b>Supporting evidence exports:</b>
+{% for item in annex_links %}<a href="{{ item.href }}">{{ item.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}.
+These local files contain complete reference lists; they are not additional case conclusions.</p>
+{% endif %}
 <p class="method-note">The conclusions below are source-linked observations and exact-identifier matches. They do not establish who acted or why; image categories remain computer-assisted.</p></div>
 <p class="sub"><b>Conclusion status:</b> Exact-URL message/file matches and indexed messages are documented in the source-linked evidence sections above. Image categories remain unverified model interpretations. No reliable record in this dossier establishes a shared conversation across apps, the identity of participants, transfer initiation, or the purpose of the communications.</p>
 <h2>Reproduction</h2>

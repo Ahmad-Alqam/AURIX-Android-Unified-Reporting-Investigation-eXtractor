@@ -21,6 +21,7 @@ import uuid
 
 from .data import snapshot, safe_preview
 from .exhibits import build_verified_exhibits
+from .media_index import build_media_index, render_media_index, NAME as MEDIA_INDEX_NAME
 from investigation.evidence_index import InvestigationError, file_sha256
 from investigation.evidence_search import _open
 from investigation.pipeline import verify
@@ -112,7 +113,8 @@ def _hash_outputs(folder:Path, *, include_pdf:bool, dataset:dict, annex_counts:d
                  'Selected report tables are bounded; the CSV annexes contain all Highlights, relationships and findings',
                  'PDFs/HTMLs contain potentially sensitive material; distribute only to authorized persons',
                  'No cloud API calls performed',
-                 'Verified thumbnails, if any, are derived previews of source-hash-matching files'],
+                 'Verified thumbnails, if any, are derived previews of source-hash-matching files',
+                 'The media index links to original local case files; PDFs alone are not portable media packages'],
     }
     return result
 
@@ -188,6 +190,22 @@ def generate_reports(run_dir: str|Path, output_dir: str|Path|None=None, *, fmt:s
         staging=dest/'.partial'
         staging.mkdir()
         try:
+            media_index=build_media_index(run, dest)
+            data['media_index']={k:v for k,v in media_index.items()
+                                 if k not in ('entries','verified_sources')}
+            # A stable absolute local URI is needed for Chromium's PDF link
+            # annotation: a link to .partial/ would break after publication.
+            # This navigation link is local, not portable to other devices.
+            data['media_index']['href']= (dest / MEDIA_INDEX_NAME).as_uri()
+            data['technical_report_link']=(dest/'AURIX_Technical_Forensic_Dossier.pdf').as_uri()
+            data['annex_links']=[
+                {'title':'Finding references', 'href':(dest/'AURIX_All_Finding_References.csv').as_uri()},
+                {'title':'Evidence relationships', 'href':(dest/'AURIX_All_Relationships.csv').as_uri()},
+                {'title':'Timeline highlights', 'href':(dest/'AURIX_All_Highlights.csv').as_uri()},
+            ]
+            (staging / MEDIA_INDEX_NAME).write_text(
+                render_media_index(media_index,case_id=data['case_id'],run_id=data['run_id']),
+                encoding='utf-8')
             docs={'AURIX_Technical_Forensic_Dossier': 'technical.html.j2',
                   'AURIX_Investigation_Case_Brief':'nontechnical.html.j2'}
             for name,template in docs.items():
@@ -215,6 +233,13 @@ def generate_reports(run_dir: str|Path, output_dir: str|Path|None=None, *, fmt:s
                 p=run/entry['relative_path']
                 if not p.is_file() or file_sha256(p)!=entry['sha256']:
                     raise ReportError('Evidence changed during report generation; reports discarded')
+            # The gallery links only to re-verified source files. Re-check at
+            # publication so an image changing during printing cannot be
+            # represented as verified evidence.
+            from .media_index import _verified as _verified_media
+            for p, digest, size in media_index['verified_sources']:
+                if not _verified_media(p, digest, size):
+                    raise ReportError('Collected image changed during report generation; reports discarded')
             for exhibit in data['image_exhibits']:
                 p=run/exhibit['source_local_path']
                 if p.is_symlink() or not p.is_file() or file_sha256(p)!=exhibit['source_sha256']:

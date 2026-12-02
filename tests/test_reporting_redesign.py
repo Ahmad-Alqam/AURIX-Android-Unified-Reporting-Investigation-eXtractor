@@ -50,6 +50,31 @@ class EscapingTests(unittest.TestCase):
             self.assertIn('&lt;script&gt;x()', html)
             _validate_self_contained(html)          # escaped markup is inert, so the package still validates
 
+    def test_missing_optional_navigation_links_do_not_break_reports(self):
+        # Snapshot-only report previews do not include generator-injected companion links.
+        # They must still render for empty cases, safety checks and preview fixtures.
+        for template in ('technical.html.j2', 'nontechnical.html.j2'):
+            html = _render(template, dict(self.data))
+            self.assertNotIn('href=""', html)
+            self.assertNotIn('Open image inventory', html)
+            self.assertNotIn('Open all accessible acquired and derived images', html)
+
+    def test_companion_navigation_links_render_when_supplied(self):
+        d = dict(self.data)
+        d['media_index'] = {'href': 'file:///tmp/AURIX_Collected_Images.html',
+                            'original_verified': 2, 'derived_verified': 1}
+        d['technical_report_link'] = 'file:///tmp/AURIX_Technical_Forensic_Dossier.pdf'
+        d['annex_links'] = [{'href': 'file:///tmp/AURIX_All_Finding_References.csv',
+                             'title': 'Finding references'}]
+        brief = _render('nontechnical.html.j2', d)
+        technical = _render('technical.html.j2', d)
+        self.assertIn('Open image inventory', brief)
+        self.assertIn('Open all accessible acquired and derived images', technical)
+        self.assertIn('Open the Technical Forensic Dossier', brief)
+        self.assertIn('Finding references', technical)
+        _validate_self_contained(brief)
+        _validate_self_contained(technical)
+
     def test_autoescape_is_really_on_for_dot_html_dot_j2_templates(self):
         env = _template_env()
         self.assertTrue(env.autoescape)

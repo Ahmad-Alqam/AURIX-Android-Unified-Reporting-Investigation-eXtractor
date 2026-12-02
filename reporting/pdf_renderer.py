@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 
 
 class BrowserPDFError(RuntimeError):
@@ -83,16 +84,28 @@ def _validate_self_contained(html: str) -> None:
         if src is None or not re.fullmatch(r'data:image/(?:png|jpeg);base64,[A-Za-z0-9+/=]+', src.group(2)):
             raise BrowserPDFError('Report contains a non-embedded image; refusing external loading')
     # Second layer behind template autoescaping: no inline event handlers, no scripting URLs in
-    # attributes (visible text such as a recorded "javascript:" URL is inert and allowed), and no
-    # link that leaves the document (internal "#" anchors only).
+    # attributes (visible text such as a recorded "javascript:" URL is inert and allowed).
+    # Only named local report companion files may be opened from PDF links:
+    # there are never any network, arbitrary file, or user-derived URLs.
     if re.search(r'<[^>]*\s(?:on[a-z]+)\s*=', html, re.IGNORECASE):
         raise BrowserPDFError('Report contains inline event-handler attributes and was not rendered')
     if re.search(r'\b(?:href|src|action|formaction|xlink:href)\s*=\s*[\"\']?\s*(?:javascript|vbscript)\s*:',
                  html, re.IGNORECASE):
         raise BrowserPDFError('Report contains scripting URLs and was not rendered')
-    for href in re.findall(r'<a\b[^>]*\bhref\s*=\s*([\"\'])(.*?)\1', html, re.IGNORECASE | re.DOTALL):
-        if not href[1].startswith('#'):
-            raise BrowserPDFError('Report contains an external link and was not rendered')
+    local_links = {'AURIX_Collected_Images.html',
+                   'AURIX_All_Finding_References.csv',
+                   'AURIX_All_Relationships.csv',
+                   'AURIX_All_Highlights.csv',
+                   'AURIX_Technical_Forensic_Dossier.pdf'}
+    for match in re.findall(r'<a\b[^>]*\bhref\s*=\s*(["\'])(.*?)\1', html, re.IGNORECASE | re.DOTALL):
+        href = match[1]
+        if href.startswith('#'):
+            continue
+        uri = urlsplit(href)
+        if (uri.scheme != 'file' or uri.netloc not in ('', 'localhost') or
+                uri.query or uri.fragment or not uri.path.startswith('/') or
+                unquote(uri.path).rsplit('/', 1)[-1] not in local_links):
+            raise BrowserPDFError('Report contains an unapproved link and was not rendered')
     # Do not allow browser navigation through refresh/meta redirects.
     if re.search(r'<\s*meta\b[^>]*http-equiv\s*=\s*[\"\']?refresh\b', html, re.IGNORECASE):
         raise BrowserPDFError('Report contains an unexpected meta-refresh directive')
