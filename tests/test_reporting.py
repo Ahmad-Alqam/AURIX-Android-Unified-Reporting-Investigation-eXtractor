@@ -42,6 +42,8 @@ class ReportingTests(unittest.TestCase):
         self.assertNotIn('source_export_sha256',brief)
         self.assertEqual(verify_report_package(report)['status'],'verified')
         self.assertEqual((file_sha256(norm),file_sha256(idx)),before)
+        self.assertTrue((report/'AURIX_Collected_Images.html').is_file())
+        self.assertIn('Open image inventory',brief)
         self.assertTrue((report/'AURIX_All_Highlights.csv').is_file())
         self.assertTrue((report/'AURIX_All_Relationships.csv').is_file())
         self.assertTrue((report/'AURIX_All_Finding_References.csv').is_file())

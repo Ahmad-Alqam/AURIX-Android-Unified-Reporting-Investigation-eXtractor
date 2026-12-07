@@ -85,6 +85,11 @@
 {% for ex in brief_media_previews %}<figure class="exhibit"><img src="{{ ex.data_uri }}" alt="Preview of SHA-256-verified image {{ loop.index }}"><figcaption><b>Recovered image {{ loop.index }}</b> · possible {{ ex.label | pretty }} (AI description)<br><span class="source-tag">File: {{ ex.source_path.split('/')[-1] }} · verified source details in the technical report</span></figcaption></figure>{% endfor %}
 </div>
 {% else %}<p class="sub">No locally hash-verified image preview was available. An AI label alone is not a source exhibit.</p>{% endif %}
+{% if media_index is defined and media_index and media_index.href is defined and media_index.href %}
+<p class="resource-link"><b>All collected pictures:</b>
+<a href="{{ media_index.href }}">Open image inventory ({{ media_index.original_verified }} acquired images{% if media_index.derived_verified %}, {{ media_index.derived_verified }} derived images{% endif %})</a>.
+This links to locally verified image files, including ones not processed by Gemini. Keep the full case folder available; the PDF alone does not contain every photograph.</p>
+{% endif %}
 <p class="sub">Image processing: {{ image.processed if image.processed is not none else 'unknown' }} of {{ image.candidates if image.candidates is not none else 'unknown' }} candidate images. {% if image.status == 'paused_api_error' %}The remaining {{ image.remaining }} were not processed because of an API limitation, not because they were cleared.{% endif %}</p>
 {% endcall %}
 
@@ -97,6 +102,10 @@
 <h3>Limits of interpretation</h3>
 <p>Exact URLs do not establish who sent a message, opened a page or initiated a file transfer. A Discord API-cache artifact does not prove that a device user authored or read the message. A model's image label is not a verified determination about the real-world object or its ownership.</p>
 </div>
+{% if technical_report_link is defined and technical_report_link %}
+<p class="resource-link"><b>Detailed supporting records:</b>
+<a href="{{ technical_report_link }}">Open the Technical Forensic Dossier</a> for complete source references, integrity checks, and acquisition qualifications.</p>
+{% endif %}
 <p class="method-note">Collection coverage is summarized in section 1; original evidence and the investigation index remain unchanged.</p>
 
 {% endcall %}
