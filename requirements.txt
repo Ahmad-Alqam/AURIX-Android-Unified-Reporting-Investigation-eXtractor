@@ -1,14 +1,22 @@
-# AURIX — single Python dependency file (Windows / Python 3.11+)
-# Gemini image analysis and investigative AI
+# AURIX — Python runtime dependencies (Windows / Python 3.11+)
+# Install from the repository root: python -m pip install -r requirements.txt
+
+# Image processing and Gemini image preparation
 Pillow>=11,<13
-python-dotenv>=1.0,<2
-
-# Technical and non-technical HTML/PDF reporting
-Jinja2>=3.1,<4
-
-# HEIC/HEIF/AVIF image support (optional at runtime, installed for all teammates)
 pillow-heif>=0.20,<2
 
-# ALEAPP is installed by AURIX's pinned release manager, not pip.
-# PDF export requires an installed Microsoft Edge or Chrome browser.
-# FFmpeg is a separate optional executable for video keyframes (not a pip package).
+# Local configuration and authorized Gemini workflows
+python-dotenv>=1.0,<2
+
+# Technical and investigator HTML/PDF report templates
+Jinja2>=3.1,<4
+
+# Desktop GUI: QtCore, QtGui, QtWidgets and shiboken6
+# The full PySide6 meta-package is not needed by AURIX.
+PySide6-Essentials>=6.8,<7
+
+# External tools (not pip packages):
+# ALEAPP: installed by AURIX's pinned release manager.
+# Microsoft Edge/Chrome: required for PDF rendering, not HTML output.
+# FFmpeg: optional executable for video keyframes.
+# ADB: Windows executable bundled in adb/ADBTOOL/.
